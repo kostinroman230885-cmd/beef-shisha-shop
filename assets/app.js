@@ -160,7 +160,7 @@
       var cover = null;
       b.lines.some(function (l) { return l.flavors.some(function (f) { if (f.cover) { cover = f.cover; return true; } return false; }); });
       html += '<a class="brand" href="#/brand/' + b.id + '">' +
-        (cover ? '<div class="bimg" style="background-image:url(/' + cover.s + ')"></div>' : '<div class="bimg ph"><b>' + esc(b.name.slice(0, 2).toUpperCase()) + "</b></div>") +
+        (cover ? '<div class="bimg" style="background-image:url(' + cover.s + ')"></div>' : '<div class="bimg ph"><b>' + esc(b.name.slice(0, 2).toUpperCase()) + "</b></div>") +
         "<b>" + esc(b.name) + "</b><span>" + b.count + " позиций · " + b.lines.length + (b.lines.length === 1 ? " линейка" : " линеек") + "</span></a>";
     });
     html += "</div><h2>Подбор по крепости</h2><div class=\"chips\">";
