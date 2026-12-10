@@ -1,0 +1,19 @@
+/* Страницы общих корзин (c/<код>/) и общие мелочи. Палитра и шапка берутся из app.css. */
+.sharepage main.share{max-width:560px;margin:0 auto;padding:12px 12px 48px}
+.sharepage .hero{margin-top:4px}
+.sharepage .items{display:flex;flex-direction:column;gap:8px}
+.sharepage .it{display:flex;gap:10px;align-items:center;background:var(--card);border-radius:14px;padding:8px}
+.sharepage .it img,.sharepage .it .ph{width:68px;height:68px;border-radius:10px;object-fit:contain;background:#fff;flex:none;aspect-ratio:1/1}
+.sharepage .it .tx{flex:1;display:flex;flex-direction:column;gap:2px;min-width:0}
+.sharepage .it .tx b{font-size:14.5px;line-height:1.25}
+.sharepage .it .tx span{font-size:12px;color:var(--hint)}
+.sharepage .it .tx .pr{font-weight:700;color:var(--text);font-size:13px}
+.sharepage .it em{font-style:normal;font-weight:800;font-size:17px;padding-right:6px;white-space:nowrap}
+.sharepage .total{background:var(--card);border-radius:14px;padding:10px 12px;margin:12px 0 4px}
+.sharepage .total .sum{display:flex;justify-content:space-between;padding:4px 0}
+.sharepage .total .sum span{color:var(--hint)}
+.sharepage .btn{display:inline-block;text-align:center;border-radius:12px;padding:11px 18px;background:var(--accent);color:#fff;font-weight:800}
+.sharepage .hero .btn{background:var(--accent2);color:#1d1d1f}
+.sharepage .btn.big{display:block;width:100%;margin-top:14px;padding:15px;font-size:16px}
+.sharepage .note{color:var(--hint);font-size:12px;margin-top:16px}
+.sharepage .note a{color:var(--link)}

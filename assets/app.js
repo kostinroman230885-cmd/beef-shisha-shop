@@ -432,8 +432,9 @@
     var ctx = {
       ref: ref, name: cut(form.name.value, 60), phone: cut(form.phone.value, 30), address: cut(form.address.value, 300),
       when: cut(form.when.value || "Как можно скорее", 60), comment: cut(form.comment.value, 300), method: method, pay: pay, items: items,
-      backup: S.cart
+      backup: S.cart, spRaw: load("bs_sp", null), sp: ""
     };
+    if (ctx.spRaw && ctx.spRaw.t && Date.now() - ctx.spRaw.at < 14 * 864e5) ctx.sp = ctx.spRaw.t;
     var payload = JSON.stringify(compactOrder(ctx));
     // Способ 1 (кнопка «🛍 Магазин» внизу): sendData, заявка уходит боту сразу.
     // Способ 2 (кнопка меню, инлайн-кнопка, ссылка): Telegram не даёт sendData, поэтому заявка шифруется
@@ -443,6 +444,7 @@
     setAge(true);
     submit.busy = true; mainProgress(true);
     rememberOrder({ r: ref, t: Date.now(), m: method, y: pay, i: items, p: 0 });
+    save("bs_sp", null); // привязка к странице общей корзины уходит вместе с заявкой
     S.cart = {}; saveCart(); save("bs_form", { name: form.name.value, phone: form.phone.value, address: form.address.value, when: "", comment: "", method: method, payment: pay });
     if (!direct) return relaySend(ctx);
     try { tg.sendData(payload); } catch (e) { return relaySend(ctx); }
@@ -451,7 +453,9 @@
     setTimeout(function () { relaySend(ctx); }, 2500);
   }
   function compactOrder(ctx) {
-    return { v: 1, a: 1, n: ctx.name, p: ctx.phone, d: ctx.address, w: ctx.when, c: ctx.comment, m: ctx.method === "pickup" ? "p" : "d", y: ctx.pay, r: ctx.ref, i: ctx.items };
+    var o = { v: 1, a: 1, n: ctx.name, p: ctx.phone, d: ctx.address, w: ctx.when, c: ctx.comment, m: ctx.method === "pickup" ? "p" : "d", y: ctx.pay, r: ctx.ref, i: ctx.items };
+    if (ctx.sp) o.sp = ctx.sp;
+    return o;
   }
   var relayCfg = null;
   function relayConfig() {
@@ -477,7 +481,7 @@
       if (ack === "fallback") return viaChat(ctx);
       if (ack && ack.ok) return done(ack.number || "");
       if (ack && ack.ok === false) {
-        forgetOrder(ctx.ref); S.cart = ctx.backup; saveCart(); submit.busy = false; mainProgress(false);
+        forgetOrder(ctx.ref); S.cart = ctx.backup; saveCart(); if (ctx.spRaw) save("bs_sp", ctx.spRaw); submit.busy = false; mainProgress(false);
         go("#/checkout");
         return setTimeout(function () { fail(ack.error || "Заявка не принята. Проверьте данные и отправьте ещё раз."); }, 200);
       }
@@ -496,14 +500,14 @@
     ctx.items.forEach(function (it) { pieces += it[1]; });
     L.push("Состав: " + ctx.items.length + " поз., " + pieces + " шт.");
     if (withList) ctx.items.forEach(function (it) { var v = S.byVariant[it[0]]; L.push("• " + (v ? itemTitle(v) : it[0]) + " × " + it[1]); });
-    L.push("🔖 BS1 " + ctx.ref + " " + ctx.items.map(function (it) { return it[0] + "*" + it[1]; }).join(" "));
+    L.push("🔖 BS1 " + ctx.ref + (ctx.sp ? " sp=" + ctx.sp : "") + " " + ctx.items.map(function (it) { return it[0] + "*" + it[1]; }).join(" "));
     return L.join("\n");
   }
   function viaChat(ctx) {
     var text = chatText(ctx, true);
     if (text.length > 3500) text = chatText(ctx, false);
     if (text.length > 3900) {
-      forgetOrder(ctx.ref); S.cart = ctx.backup; saveCart();
+      forgetOrder(ctx.ref); S.cart = ctx.backup; saveCart(); if (ctx.spRaw) save("bs_sp", ctx.spRaw);
       go("#/checkout");
       return setTimeout(function () { fail("Заявка слишком большая. Сократите комментарий или уберите часть позиций."); }, 200);
     }
@@ -651,11 +655,29 @@
     var code = cartCode();
     if (!code) { toast("Не получилось собрать ссылку"); return; }
     var fits = ("c_" + code).length <= 64;
-    var link = fits ? botLink(code) : pagesLink(code);
-    var text = "Моя корзина в Beef Shisha: " + cartCount() + " шт. Откройте ссылку, корзина подставится в магазин.";
+    var fallback = fits ? botLink(code) : pagesLink(code);
+    var items = cartLines().filter(function (l) { return l.v; }).map(function (l) { return [l.id, Math.min(99, l.n)]; });
     var sheet = document.getElementById("sheet");
+    sheet.innerHTML = '<div class="panel"><h3>Поделиться корзиной</h3><p class="sub">Готовим страницу вашей корзины…</p></div>';
+    sheet.hidden = false;
+    sheet.onclick = function (e) { if (e.target === sheet) sheet.hidden = true; };
+    // Страница корзины делается ботом (релей, тип share). Не получилось: обычная ссылка на бота.
+    if (!(inTg && tg.initData && window.BSRelay) || items.length > 40) return renderShare(fallback, false, fits);
+    var nonce = BSRelay.rand(16), cfg = null;
+    relayConfig().then(function (c) {
+      cfg = c;
+      return BSRelay.publish(c, JSON.stringify({ v: 1, init: tg.initData, k: nonce, t: "share", o: { i: items } }));
+    }).then(function () { return BSRelay.waitAck(cfg, nonce, 20000); }, function () { return null; }).then(function (ack) {
+      if (ack && ack.ok && ack.url) renderShare(ack.url, true, true); else renderShare(fallback, false, fits);
+    }).catch(function () { renderShare(fallback, false, fits); });
+  }
+  function renderShare(link, page, fits) {
+    var sheet = document.getElementById("sheet");
+    var text = "Моя корзина в Beef Shisha: " + cartCount() + " шт. Откройте ссылку: " + (page ? "там фото и кнопка «Заказать»." : "корзина подставится в магазин.");
     sheet.innerHTML = '<div class="panel"><h3>Поделиться корзиной</h3><p class="sub">' +
-      (fits ? "Ссылка откроет бота @" + BOT + ", а магазин сразу покажет эту корзину." : "Корзина большая для ссылки на бота (до 20 позиций): ссылка откроет её на сайте магазина, оттуда можно перейти в бота.") +
+      (page ? "Это страница вашей корзины с фото. Получатель нажмёт кнопку и сразу попадёт в магазин с этой корзиной. Страница удалится сама после доставки или отмены заказа."
+        : fits ? "Ссылка откроет бота @" + BOT + ", а магазин сразу покажет эту корзину."
+        : "Корзина большая для ссылки на бота (до 20 позиций): ссылка откроет её на сайте магазина, оттуда можно перейти в бота.") +
       '</p><input class="input" id="shareLink" readonly value="' + esc(link) + '">' +
       '<button class="btn" id="shareTg" style="width:100%;margin-top:10px">Отправить в Telegram</button>' +
       '<button class="more" id="shareCopy">Скопировать ссылку</button></div>';
@@ -679,6 +701,7 @@
   }
   function incomingCart() {
     var code = null, fromHash = false;
+    try { var spq = new URLSearchParams(location.search).get("sp"); if (spq && /^[a-z0-9]{6,16}$/.test(spq)) save("bs_sp", { t: spq, at: Date.now() }); } catch (e) {}
     try { code = new URLSearchParams(location.search).get("cart"); } catch (e) {}
     var m = /^#cart=([0-9a-z]+)/.exec(location.hash || "");
     if (m) { code = m[1]; fromHash = true; }
