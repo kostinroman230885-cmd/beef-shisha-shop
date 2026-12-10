@@ -390,7 +390,7 @@
       '<p class="f">Оплата</p><div class="opts">' + Object.keys(PAYMENTS).map(function (k) { return radio("payment", k, PAYMENTS[k], pay); }).join("") + "</div>" +
       '<label class="f" for="fcomment">Комментарий</label><textarea class="input" id="fcomment" name="comment" maxlength="300" placeholder="Необязательно">' + esc(draft.comment || "") + "</textarea>" +
       '<label class="check"><input type="checkbox" id="fage"' + (S.age ? " checked" : "") + "><span>Мне есть 18 лет. Табачная продукция продаётся только совершеннолетним.</span></label>" +
-      (viaMenu() ? '<div class="note warn">Вы открыли магазин не из нижнего меню. Корзину можно собрать здесь, а заявку отправляйте из магазина, открытого кнопкой «🛍 Магазин» внизу чата (если её нет, нажмите /start). Корзина сохранится.</div>' : "") + '<div class="err" id="err" hidden></div>' +
+      "" + '<div class="err" id="err" hidden></div>' +
       '<div class="note">Оплата в приложении не списывается. Менеджер подтвердит сумму, время и способ оплаты.</div></form>';
     view.innerHTML = html;
     var form = document.getElementById("form");
@@ -426,32 +426,113 @@
     if (!form.phone.value.trim()) return fail("Укажите телефон.");
     if (method === "delivery" && form.address.value.trim().length < 4) return fail("Укажите адрес доставки.");
     if (!age) return fail("Подтвердите, что вам есть 18 лет.");
-    if (!inTg || !tg.sendData) return fail("Откройте магазин из бота @" + BOT + " кнопкой «🛍 Магазин» в нижнем меню, чтобы отправить заявку.", true);
     var items = cartLines().filter(function (l) { return l.v; }).map(function (l) { return [l.id, Math.min(99, l.n)]; });
     if (items.length > 50) return fail("В одной заявке не больше 50 позиций. Уберите лишнее и отправьте остальное отдельной заявкой.");
     var ref = newRef();
-    var payload = JSON.stringify({
-      v: 1, a: 1, n: cut(form.name.value, 60), p: cut(form.phone.value, 30), d: cut(form.address.value, 300),
-      w: cut(form.when.value || "Как можно скорее", 60), c: cut(form.comment.value, 300),
-      m: method === "pickup" ? "p" : "d", y: pay, r: ref, i: items
-    });
-    if (bytes(payload) > 4000) return fail("Заявка слишком большая. Сократите комментарий или уберите часть позиций.");
+    var ctx = {
+      ref: ref, name: cut(form.name.value, 60), phone: cut(form.phone.value, 30), address: cut(form.address.value, 300),
+      when: cut(form.when.value || "Как можно скорее", 60), comment: cut(form.comment.value, 300), method: method, pay: pay, items: items,
+      backup: S.cart
+    };
+    var payload = JSON.stringify(compactOrder(ctx));
+    // Способ 1 (кнопка «🛍 Магазин» внизу): sendData, заявка уходит боту сразу.
+    // Способ 2 (кнопка меню, инлайн-кнопка, ссылка): Telegram не даёт sendData, поэтому заявка шифруется
+    // и уходит боту через почтовый ящик ntfy.sh (relay.js), бот отвечает «принято» с номером.
+    // Способ 3 (запасной, если способ 2 недоступен): чат с ботом, заявка в поле ввода, остаётся нажать «Отправить».
+    var direct = inTg && !!tg.sendData && !viaMenu() && bytes(payload) <= 4000;
     setAge(true);
-    var backup = { cart: S.cart };
     submit.busy = true; mainProgress(true);
-    rememberOrder({ r: ref, t: Date.now(), m: method, y: pay, i: items });
+    rememberOrder({ r: ref, t: Date.now(), m: method, y: pay, i: items, p: 0 });
     S.cart = {}; saveCart(); save("bs_form", { name: form.name.value, phone: form.phone.value, address: form.address.value, when: "", comment: "", method: method, payment: pay });
-    try { tg.sendData(payload); } catch (e) { forgetOrder(ref); S.cart = backup.cart; saveCart(); return fail("Не получилось отправить заявку. Откройте магазин кнопкой «🛍 Магазин» в нижнем меню.", true); }
-    // sendData закрывает приложение. Если оно ещё открыто, магазин открыт не из нижнего меню.
-    setTimeout(function () {
-      forgetOrder(ref); S.cart = backup.cart; saveCart();
-      fail("Заявка не ушла: магазин открыт не из нижнего меню бота. Корзина сохранена. Закройте магазин и откройте его кнопкой «🛍 Магазин» внизу чата (если кнопки нет, нажмите /start).", true);
-    }, 2500);
+    if (!direct) return relaySend(ctx);
+    try { tg.sendData(payload); } catch (e) { return relaySend(ctx); }
+    // sendData закрывает приложение. Если оно ещё открыто, отправляем иначе
+    // (если sendData всё же дошёл, бот узнает ту же заявку по коду и не создаст дубль).
+    setTimeout(function () { relaySend(ctx); }, 2500);
+  }
+  function compactOrder(ctx) {
+    return { v: 1, a: 1, n: ctx.name, p: ctx.phone, d: ctx.address, w: ctx.when, c: ctx.comment, m: ctx.method === "pickup" ? "p" : "d", y: ctx.pay, r: ctx.ref, i: ctx.items };
+  }
+  var relayCfg = null;
+  function relayConfig() {
+    if (relayCfg) return Promise.resolve(relayCfg);
+    return fetch("data/relay.json?t=" + Date.now()).then(function (r) { if (!r.ok) throw new Error("cfg"); return r.json(); }).then(function (c) {
+      if (!c || !c.server || !c.topic || !c.pub) throw new Error("cfg");
+      relayCfg = c; return c;
+    });
+  }
+  function busyScreen(icon, title, sub) {
+    view.innerHTML = '<div class="done"><div class="ok">' + icon + "</div><h1>" + esc(title) + '</h1><p class="sub">' + esc(sub) + "</p></div>";
+    hideMain();
+  }
+  function relaySend(ctx) {
+    if (!(inTg && tg.initData && window.BSRelay)) return viaChat(ctx);
+    busyScreen("⏳", "Отправляем заявку…", "Это занимает несколько секунд.");
+    var nonce = BSRelay.rand(16), cfg = null;
+    var plain = JSON.stringify({ v: 1, init: tg.initData, k: nonce, o: compactOrder(ctx) });
+    relayConfig().then(function (c) { cfg = c; return BSRelay.publish(c, plain); }).then(function () {
+      busyScreen("📨", "Заявка отправлена", "Ждём подтверждение от бота…");
+      return BSRelay.waitAck(cfg, nonce, 30000);
+    }, function () { return "fallback"; }).then(function (ack) {
+      if (ack === "fallback") return viaChat(ctx);
+      if (ack && ack.ok) return done(ack.number || "");
+      if (ack && ack.ok === false) {
+        forgetOrder(ctx.ref); S.cart = ctx.backup; saveCart(); submit.busy = false; mainProgress(false);
+        go("#/checkout");
+        return setTimeout(function () { fail(ack.error || "Заявка не принята. Проверьте данные и отправьте ещё раз."); }, 200);
+      }
+      busyScreen("✅", "Заявка отправлена", "Бот передаст её менеджеру, подтверждение с номером BS-… придёт в чат с ботом. Если сообщения нет через несколько минут, напишите @kostinroma.");
+      submit.busy = false; mainProgress(false);
+      if (inTg) setMain("Закрыть", function () { tg.close(); });
+    }).catch(function () { viaChat(ctx); });
+  }
+  function oneLine(s) { return String(s || "").replace(/\s+/g, " ").trim(); }
+  function chatText(ctx, withList) {
+    var L = ["🛒 Заявка Beef Shisha · код " + ctx.ref,
+      "Имя: " + oneLine(ctx.name), "Телефон: " + oneLine(ctx.phone),
+      "Получение: " + METHODS[ctx.method], "Адрес: " + oneLine(ctx.address),
+      "Когда: " + oneLine(ctx.when), "Оплата: " + PAYMENTS[ctx.pay], "Комментарий: " + oneLine(ctx.comment), "18+: да"];
+    var pieces = 0;
+    ctx.items.forEach(function (it) { pieces += it[1]; });
+    L.push("Состав: " + ctx.items.length + " поз., " + pieces + " шт.");
+    if (withList) ctx.items.forEach(function (it) { var v = S.byVariant[it[0]]; L.push("• " + (v ? itemTitle(v) : it[0]) + " × " + it[1]); });
+    L.push("🔖 BS1 " + ctx.ref + " " + ctx.items.map(function (it) { return it[0] + "*" + it[1]; }).join(" "));
+    return L.join("\n");
+  }
+  function viaChat(ctx) {
+    var text = chatText(ctx, true);
+    if (text.length > 3500) text = chatText(ctx, false);
+    if (text.length > 3900) {
+      forgetOrder(ctx.ref); S.cart = ctx.backup; saveCart();
+      go("#/checkout");
+      return setTimeout(function () { fail("Заявка слишком большая. Сократите комментарий или уберите часть позиций."); }, 200);
+    }
+    var url = "https://t.me/" + BOT + "?text=" + encodeURIComponent(text);
+    chatSent(ctx.ref, text, url);
+    openChat(url);
+  }
+  function openChat(url) {
+    try { if (inTg && tg.openTelegramLink) tg.openTelegramLink(url); else window.open(url, "_blank"); }
+    catch (e) { try { window.open(url, "_blank"); } catch (e2) {} }
+  }
+  function chatSent(ref, text, url) {
+    view.innerHTML = '<div class="done"><div class="ok">💬</div><h1>Осталось нажать «Отправить»</h1>' +
+      '<p class="sub">Прямая отправка сейчас недоступна. Мы открыли чат с @' + BOT + ': заявка <b>' + esc(ref) + '</b> уже в поле ввода. Нажмите «Отправить», и бот передаст её менеджеру. В ответ придёт номер заявки BS-…</p>' +
+      '<button class="btn" id="chatAgain" style="width:100%">Открыть чат ещё раз</button>' +
+      '<button class="more" id="chatCopy">Скопировать заявку</button>' +
+      '<textarea class="input" id="chatText" rows="5" readonly>' + esc(text) + '</textarea>' +
+      '<p class="sub">Если в чате вместо поля ввода кнопка START, нажмите её, затем вставьте скопированную заявку и отправьте.</p>' +
+      '<a class="more" href="#/catalog" style="display:block;text-align:center">В каталог</a></div>';
+    document.getElementById("chatAgain").onclick = function () { openChat(url); };
+    document.getElementById("chatCopy").onclick = function () { copyText(text, "Заявка скопирована", "chatText"); };
+    if (inTg) setMain("Открыть чат ещё раз", function () { openChat(url); }); else hideMain();
+    mainProgress(false); submit.busy = false; haptic("ok");
   }
   function viaMenu() { try { return !!(inTg && tg.initDataUnsafe && tg.initDataUnsafe.query_id); } catch (e) { return false; } }
   function done(number) {
-    view.innerHTML = '<div class="done"><div class="ok">✅</div><h1>Заявка ' + esc(number) + ' отправлена</h1>' +
-      '<p class="sub">Менеджер свяжется с вами, подтвердит сумму, время и способ оплаты. Статус заявки придёт в чат с ботом.</p>' +
+    submit.busy = false; mainProgress(false);
+    view.innerHTML = '<div class="done"><div class="ok">✅</div><h1>Заявка ' + esc(number) + ' принята в работу</h1>' +
+      '<p class="sub">Менеджер уже получил её. Он свяжется с вами, подтвердит сумму, время и способ оплаты. Подтверждение пришло и в чат с ботом.</p>' +
       '<a class="btn" href="#/catalog">Вернуться в каталог</a></div>';
     if (inTg) setMain("Закрыть", function () { tg.close(); }); else hideMain();
   }
@@ -511,7 +592,7 @@
         var v = S.byVariant[it[0]];
         return "<li>" + (v ? esc(itemTitle(v)) : "Позиция больше не продаётся") + " × <b>" + it[1] + "</b></li>";
       }).join("");
-      html += '<div class="box order"><div class="sum"><b>Заявка · код ' + esc(o.r) + '</b><span class="status">отправлена</span></div>' +
+      html += '<div class="box order"><div class="sum"><b>Заявка · код ' + esc(o.r) + '</b><span class="status">'+(o.p ? "через чат с ботом" : "отправлена")+'</span></div>' +
         '<div class="sub">' + esc(when(o.t)) + " · " + esc(METHODS[o.m] || METHODS.delivery) + " · " + esc(PAYMENTS[o.y] || PAYMENTS.ask) + "</div>" +
         "<ol>" + rows + "</ol>" +
         '<div class="sum"><span>' + o.i.length + " поз.</span><span>" + pieces + " шт.</span></div>" +
@@ -587,12 +668,12 @@
       } else if (e.target.id === "shareCopy") copyText(link);
     };
   }
-  function copyText(t) {
-    function ok() { toast("Ссылка скопирована"); haptic("ok"); }
+  function copyText(t, okMsg, elId) {
+    function ok() { toast(okMsg || "Ссылка скопирована"); haptic("ok"); }
     function manual() {
-      var el = document.getElementById("shareLink");
+      var el = document.getElementById(elId || "shareLink");
       if (el) { el.focus(); el.select(); try { if (document.execCommand("copy")) return ok(); } catch (e) {} }
-      toast("Выделите ссылку и скопируйте");
+      toast("Выделите текст и скопируйте");
     }
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(ok, manual); else manual();
   }
