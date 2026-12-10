@@ -106,3 +106,17 @@ textarea{font:inherit}
 
 .note.warn{background:#fff4e0;color:#8a5a00;padding:8px 10px;border-radius:10px}
 .err .more{margin-top:8px;width:100%}
+
+/* web-only: 18+, оформление, заказы, контакты, поделиться */
+p.f{margin:14px 0 6px;font-size:13px;color:var(--hint)}
+.opts{display:flex;flex-direction:column;gap:6px}
+.opt{display:flex;gap:10px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:15px}
+.opt input{width:18px;height:18px;accent-color:var(--accent)}
+.gate{text-align:center;padding:48px 14px}.gate .ok{font-size:54px}.gate h1{margin:10px 0}.gate .btn{margin-top:14px}
+.tbd{color:var(--hint);font-style:normal}
+.box .sum span:last-child{text-align:right}
+.order ol{margin:8px 0;padding-left:20px;font-size:14px}.order li{margin:3px 0}
+.status{font-size:12px;background:#e7f6ea;color:#1d7a35;border-radius:999px;padding:2px 8px}
+.more.share{border-color:var(--accent);color:var(--accent)}
+.sheet .more{margin:8px 0 0}
+

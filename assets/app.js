@@ -12,6 +12,9 @@
   };
   var BOT = "beefshisha_bot";
   var mainHandler = null;
+  var PAYMENTS = { cash: "Наличными при получении", transfer: "Переводом", ask: "Уточнить у менеджера" };
+  var METHODS = { delivery: "Доставка курьером", pickup: "Самовывоз" };
+  S.orders = load("bs_orders", []);
 
   function load(k, d) { try { var v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } }
   function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
@@ -25,7 +28,7 @@
 
   // ---------- Данные ----------
   function index(data) {
-    S.data = data;
+    S.data = data; S.order = []; S.idx = {};
     data.brands.forEach(function (b) {
       S.brands[b.id] = b;
       b.count = 0;
@@ -37,7 +40,7 @@
           f.hay = norm(b.name + " " + l.name + " " + f.name);
           f.sizes = f.variants.map(function (v) { return v.size; }).filter(Boolean);
           f.cover = null;
-          f.variants.forEach(function (v) { v.flavor = f; S.byVariant[v.id] = v; if (!f.cover && v.img) f.cover = v.img; });
+          f.variants.forEach(function (v) { v.flavor = f; S.byVariant[v.id] = v; S.idx[v.id] = S.order.length; S.order.push(v); if (!f.cover && v.img) f.cover = v.img; });
           S.byFlavor[f.id] = f; S.flavors.push(f);
         });
       });
@@ -86,6 +89,8 @@
   function back() { if (S.stack.length > 1) history.back(); else go("#/"); }
 
   function render() {
+    if (!S.age) { ageScreen(); return; }
+    if (S.pendingCart) { var pc = S.pendingCart; S.pendingCart = null; applyShared(pc); return; }
     var h = location.hash || "#/";
     if (S.stack.length > 1 && S.stack[S.stack.length - 2] === h) S.stack.pop();
     else if (S.stack[S.stack.length - 1] !== h) S.stack.push(h);
@@ -103,6 +108,8 @@
     else if (p[0] === "cart") cart();
     else if (p[0] === "checkout") checkout();
     else if (p[0] === "done") done(decodeURIComponent(p[1] || ""));
+    else if (p[0] === "orders") ordersPage();
+    else if (p[0] === "info") infoPage();
     else home();
     window.scrollTo(0, 0);
   }
@@ -112,6 +119,8 @@
     var html = '<a class="tab' + (!p.length ? " on" : "") + '" href="#/">Главная</a>' +
       '<a class="tab' + (cur === "all" ? " on" : "") + '" href="#/catalog">Весь каталог</a>';
     S.data.brands.forEach(function (b) { html += '<a class="tab' + (cur === b.id ? " on" : "") + '" href="#/brand/' + b.id + '">' + esc(b.name) + "</a>"; });
+    html += '<a class="tab' + (p[0] === "orders" ? " on" : "") + '" href="#/orders">Мои заказы</a>' +
+      '<a class="tab' + (p[0] === "info" ? " on" : "") + '" href="#/info">Контакты</a>';
     document.getElementById("tabs").innerHTML = html;
   }
 
@@ -173,6 +182,9 @@
     if (fav.length) {
       html += "<h2>Избранное</h2><div class=\"hscroll\">" + fav.slice(0, 10).map(card).join("") + "</div>";
     }
+    html += '<h2>Покупателю</h2><div class="grid">' +
+      '<a class="brand" href="#/orders"><div class="bimg ph"><b>📦</b></div><b>Мои заказы</b><span>' + S.orders.length + " в истории</span></a>" +
+      '<a class="brand" href="#/info"><div class="bimg ph"><b>🧭</b></div><b>Контакты</b><span>Доставка, оплата, канал</span></a></div>';
     html += '<p class="note">Фото и описания взяты с официальных сайтов производителей. Табачная продукция только для лиц старше 18 лет.</p>';
     view.innerHTML = html;
     cartMain();
@@ -349,32 +361,46 @@
     html += '<div class="box"><div class="sum"><span>Товаров</span><span>' + count + " шт.</span></div>" +
       '<div class="sum"><span>Итого</span><span>подтвердит менеджер</span></div>' +
       '<div class="note">Цены сейчас по запросу: менеджер назовёт сумму и способ оплаты при подтверждении. Оплата в приложении не списывается.</div></div>' +
+      '<button class="more share" id="share">🔗 Поделиться корзиной</button>' +
       '<button class="more" id="clear">Очистить корзину</button>';
     view.innerHTML = html;
     document.getElementById("clear").onclick = function () { S.cart = {}; saveCart(); haptic("medium"); cart(); };
-    if (bad) hideMain(); else setMain("Оформить заявку · " + count + " шт.", function () { go("#/checkout"); });
+    document.getElementById("share").onclick = shareSheet;
+    if (bad) hideMain();
+    else if (!inTg) setMain("Оформить в Telegram · " + count + " шт.", function () { openLink(botLink(cartCode())); });
+    else setMain("Оформить заявку · " + count + " шт.", function () { go("#/checkout"); });
   }
 
   // ---------- Оформление ----------
   function checkout() {
     var lines = cartLines().filter(function (l) { return l.v; });
     if (!lines.length) { go("#/cart"); return; }
-    var me = S.me || {};
     var draft = load("bs_form", {});
+    var method = draft.method === "pickup" ? "pickup" : "delivery";
+    var pay = PAYMENTS[draft.payment] ? draft.payment : "ask";
+    function radio(name, value, label, cur) { return '<label class="opt"><input type="radio" name="' + name + '" value="' + value + '"' + (cur === value ? " checked" : "") + "><span>" + label + "</span></label>"; }
     var html = crumbs([["Корзина", "#/cart"], ["Оформление", ""]]) + "<h1>Оформление заявки</h1>" +
-      '<div class="sub">' + cartCount() + " шт. · доставка по городу " + esc(S.data.shop.city) + "</div>" +
+      '<div class="sub">' + cartCount() + " шт. · " + esc(S.data.shop.city) + "</div>" +
       '<form id="form" novalidate>' +
-      '<label class="f" for="fname">Имя</label><input class="input" id="fname" name="name" maxlength="60" autocomplete="name" value="' + esc(draft.name || me.name || "") + '">' +
-      '<label class="f" for="fphone">Телефон</label><input class="input" id="fphone" name="phone" maxlength="30" type="tel" autocomplete="tel" placeholder="+84 …" value="' + esc(draft.phone || me.phone || "") + '">' +
-      '<label class="f" for="faddr">Адрес доставки</label><textarea class="input" id="faddr" name="address" maxlength="300" placeholder="Улица, дом, отель или ориентир">' + esc(draft.address || "") + "</textarea>" +
-      '<label class="f" for="fwhen">Когда доставить</label><input class="input" id="fwhen" name="when" maxlength="60" placeholder="Как можно скорее" value="' + esc(draft.when || "") + '">' +
+      '<label class="f" for="fname">Имя</label><input class="input" id="fname" name="name" maxlength="60" autocomplete="name" value="' + esc(draft.name || "") + '">' +
+      '<label class="f" for="fphone">Телефон</label><input class="input" id="fphone" name="phone" maxlength="30" type="tel" autocomplete="tel" placeholder="+84 …" value="' + esc(draft.phone || "") + '">' +
+      '<p class="f">Получение</p><div class="opts">' + radio("method", "delivery", "Доставка курьером", method) + radio("method", "pickup", "Самовывоз", method) + "</div>" +
+      '<label class="f" for="faddr" id="laddr">' + (method === "pickup" ? "Примечание к самовывозу" : "Адрес доставки") + '</label><textarea class="input" id="faddr" name="address" maxlength="300" placeholder="' + (method === "pickup" ? "Необязательно" : "Улица, дом, отель или ориентир") + '">' + esc(draft.address || "") + "</textarea>" +
+      '<label class="f" for="fwhen">Когда</label><input class="input" id="fwhen" name="when" maxlength="60" placeholder="Как можно скорее" value="' + esc(draft.when || "") + '">' +
+      '<p class="f">Оплата</p><div class="opts">' + Object.keys(PAYMENTS).map(function (k) { return radio("payment", k, PAYMENTS[k], pay); }).join("") + "</div>" +
       '<label class="f" for="fcomment">Комментарий</label><textarea class="input" id="fcomment" name="comment" maxlength="300" placeholder="Необязательно">' + esc(draft.comment || "") + "</textarea>" +
-      '<label class="check"><input type="checkbox" id="fage"' + (S.age || me.ageConfirmed ? " checked" : "") + "><span>Мне есть 18 лет. Табачная продукция продаётся только совершеннолетним.</span></label>" +
+      '<label class="check"><input type="checkbox" id="fage"' + (S.age ? " checked" : "") + "><span>Мне есть 18 лет. Табачная продукция продаётся только совершеннолетним.</span></label>" +
       (viaMenu() ? '<div class="note warn">Вы открыли магазин не из нижнего меню. Корзину можно собрать здесь, а заявку отправляйте из магазина, открытого кнопкой «🛍 Магазин» внизу чата (если её нет, нажмите /start). Корзина сохранится.</div>' : "") + '<div class="err" id="err" hidden></div>' +
       '<div class="note">Оплата в приложении не списывается. Менеджер подтвердит сумму, время и способ оплаты.</div></form>';
     view.innerHTML = html;
     var form = document.getElementById("form");
-    form.oninput = function () { save("bs_form", { name: form.name.value, phone: form.phone.value, address: form.address.value, when: form.when.value, comment: form.comment.value }); };
+    function val(name) { var el = form.querySelector('input[name="' + name + '"]:checked'); return el ? el.value : ""; }
+    form.oninput = form.onchange = function () {
+      var m = val("method");
+      document.getElementById("laddr").textContent = m === "pickup" ? "Примечание к самовывозу" : "Адрес доставки";
+      form.address.placeholder = m === "pickup" ? "Необязательно" : "Улица, дом, отель или ориентир";
+      save("bs_form", { name: form.name.value, phone: form.phone.value, address: form.address.value, when: form.when.value, comment: form.comment.value, method: m, payment: val("payment") });
+    };
     setMain("Отправить заявку", submit);
   }
   function fail(text, withChat) {
@@ -389,30 +415,36 @@
   function bytes(s) { try { return new TextEncoder().encode(s).length; } catch (e) { return s.length * 2; }
   }
   function cut(s, n) { return String(s || "").trim().slice(0, n); }
+  function newRef() { var a = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789", s = ""; for (var i = 0; i < 6; i++) s += a.charAt(Math.floor(Math.random() * a.length)); return s; }
   function submit() {
     var form = document.getElementById("form");
     if (!form || submit.busy) return;
     var age = document.getElementById("fage").checked;
+    var method = (form.querySelector('input[name="method"]:checked') || {}).value || "delivery";
+    var pay = (form.querySelector('input[name="payment"]:checked') || {}).value || "ask";
     if (!form.name.value.trim()) return fail("Укажите имя.");
     if (!form.phone.value.trim()) return fail("Укажите телефон.");
-    if (!form.address.value.trim()) return fail("Укажите адрес доставки.");
+    if (method === "delivery" && form.address.value.trim().length < 4) return fail("Укажите адрес доставки.");
     if (!age) return fail("Подтвердите, что вам есть 18 лет.");
     if (!inTg || !tg.sendData) return fail("Откройте магазин из бота @" + BOT + " кнопкой «🛍 Магазин» в нижнем меню, чтобы отправить заявку.", true);
     var items = cartLines().filter(function (l) { return l.v; }).map(function (l) { return [l.id, Math.min(99, l.n)]; });
     if (items.length > 50) return fail("В одной заявке не больше 50 позиций. Уберите лишнее и отправьте остальное отдельной заявкой.");
+    var ref = newRef();
     var payload = JSON.stringify({
       v: 1, a: 1, n: cut(form.name.value, 60), p: cut(form.phone.value, 30), d: cut(form.address.value, 300),
-      w: cut(form.when.value || "Как можно скорее", 60), c: cut(form.comment.value, 300), i: items
+      w: cut(form.when.value || "Как можно скорее", 60), c: cut(form.comment.value, 300),
+      m: method === "pickup" ? "p" : "d", y: pay, r: ref, i: items
     });
     if (bytes(payload) > 4000) return fail("Заявка слишком большая. Сократите комментарий или уберите часть позиций.");
-    S.age = true; save("bs_age", true);
+    setAge(true);
     var backup = { cart: S.cart };
     submit.busy = true; mainProgress(true);
-    S.cart = {}; saveCart(); save("bs_form", { name: form.name.value, phone: form.phone.value, address: form.address.value, when: "", comment: "" });
-    try { tg.sendData(payload); } catch (e) { S.cart = backup.cart; saveCart(); return fail("Не получилось отправить заявку. Откройте магазин кнопкой «🛍 Магазин» в нижнем меню.", true); }
+    rememberOrder({ r: ref, t: Date.now(), m: method, y: pay, i: items });
+    S.cart = {}; saveCart(); save("bs_form", { name: form.name.value, phone: form.phone.value, address: form.address.value, when: "", comment: "", method: method, payment: pay });
+    try { tg.sendData(payload); } catch (e) { forgetOrder(ref); S.cart = backup.cart; saveCart(); return fail("Не получилось отправить заявку. Откройте магазин кнопкой «🛍 Магазин» в нижнем меню.", true); }
     // sendData закрывает приложение. Если оно ещё открыто, магазин открыт не из нижнего меню.
     setTimeout(function () {
-      S.cart = backup.cart; saveCart();
+      forgetOrder(ref); S.cart = backup.cart; saveCart();
       fail("Заявка не ушла: магазин открыт не из нижнего меню бота. Корзина сохранена. Закройте магазин и откройте его кнопкой «🛍 Магазин» внизу чата (если кнопки нет, нажмите /start).", true);
     }, 2500);
   }
@@ -424,9 +456,186 @@
     if (inTg) setMain("Закрыть", function () { tg.close(); }); else hideMain();
   }
 
+  // ---------- 18+ ----------
+  function setAge(v) {
+    S.age = !!v; save("bs_age", S.age);
+    var c = cloud(); if (c) { try { c.setItem("age", S.age ? "1" : ""); } catch (e) {} }
+  }
+  function ageScreen(denied) {
+    document.getElementById("tabs").innerHTML = "";
+    hideMain();
+    view.innerHTML = '<div class="gate"><div class="ok">🔞</div>' +
+      (denied
+        ? "<h1>Магазин доступен только с 18 лет</h1><p class=\"sub\">Табачная продукция продаётся только совершеннолетним.</p>" +
+          '<button class="more" data-age="yes">Мне есть 18, я ошибся</button>'
+        : "<h1>Вам уже есть 18 лет?</h1><p class=\"sub\">В магазине табачная продукция. Она продаётся только совершеннолетним.</p>" +
+          '<button class="btn" data-age="yes" style="width:100%">Да, мне есть 18</button><button class="more" data-age="no">Нет</button>') +
+      "</div>";
+  }
+
+  // ---------- Мои заказы (хранятся у покупателя: в телефоне и в облаке Telegram) ----------
+  function itemTitle(v) { var f = v.flavor; return f.brand.name + (f.brand.lines.length > 1 ? " · " + f.line.name : "") + " · " + f.ru + (v.size ? " · " + v.size : ""); }
+  function saveOrders() {
+    S.orders.sort(function (a, b) { return b.t - a.t; });
+    S.orders = S.orders.slice(0, 30);
+    save("bs_orders", S.orders);
+    var c = cloud(); if (!c) return;
+    var list = S.orders.slice(0, 8), s = JSON.stringify(list);
+    while (s.length > 4000 && list.length > 1) { list.pop(); s = JSON.stringify(list); }
+    try { c.setItem("orders", s.length > 4000 ? "[]" : s); } catch (e) {}
+  }
+  function rememberOrder(o) { S.orders = S.orders.filter(function (x) { return x.r !== o.r; }); S.orders.unshift(o); saveOrders(); }
+  function forgetOrder(ref) { S.orders = S.orders.filter(function (x) { return x.r !== ref; }); saveOrders(); }
+  function mergeOrders(list) {
+    if (!Array.isArray(list)) return;
+    var have = {}; S.orders.forEach(function (o) { have[o.r] = 1; });
+    list.forEach(function (o) { if (o && o.r && !have[o.r] && Array.isArray(o.i)) S.orders.push(o); });
+    S.orders.sort(function (a, b) { return b.t - a.t; });
+    save("bs_orders", S.orders);
+  }
+  function when(t) {
+    try { return new Date(t).toLocaleString("ru-RU", { timeZone: "Asia/Ho_Chi_Minh", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) + " (Нячанг)"; }
+    catch (e) { return new Date(t).toLocaleString("ru-RU"); }
+  }
+  function ordersPage() {
+    var html = crumbs([["Главная", "#/"], ["Мои заказы", ""]]) + "<h1>Мои заказы</h1>";
+    if (!S.orders.length) {
+      view.innerHTML = html + '<div class="empty">Заявок пока нет.<br><br><a class="btn" href="#/catalog">В каталог</a></div>';
+      cartMain(); return;
+    }
+    html += '<p class="sub">Номер заявки (BS-…) бот присылает в чат сразу после отправки. Здесь заявка видна по коду из магазина.</p>';
+    S.orders.forEach(function (o) {
+      var pieces = 0;
+      var rows = o.i.map(function (it) {
+        pieces += it[1];
+        var v = S.byVariant[it[0]];
+        return "<li>" + (v ? esc(itemTitle(v)) : "Позиция больше не продаётся") + " × <b>" + it[1] + "</b></li>";
+      }).join("");
+      html += '<div class="box order"><div class="sum"><b>Заявка · код ' + esc(o.r) + '</b><span class="status">отправлена</span></div>' +
+        '<div class="sub">' + esc(when(o.t)) + " · " + esc(METHODS[o.m] || METHODS.delivery) + " · " + esc(PAYMENTS[o.y] || PAYMENTS.ask) + "</div>" +
+        "<ol>" + rows + "</ol>" +
+        '<div class="sum"><span>' + o.i.length + " поз.</span><span>" + pieces + " шт.</span></div>" +
+        '<button class="more" data-repeat="' + esc(o.r) + '">Повторить: положить в корзину</button></div>';
+    });
+    view.innerHTML = html;
+    cartMain();
+  }
+  function repeatOrder(ref) {
+    var o = S.orders.filter(function (x) { return x.r === ref; })[0];
+    if (!o) return;
+    var added = 0;
+    o.i.forEach(function (it) { if (S.byVariant[it[0]]) { S.cart[it[0]] = Math.min(99, (S.cart[it[0]] || 0) + it[1]); added++; } });
+    saveCart(); haptic("ok");
+    toast(added ? "Добавлено в корзину: " + added + " поз." : "Этих позиций уже нет в каталоге");
+    if (added) go("#/cart");
+  }
+
+  // ---------- Контакты ----------
+  function infoPage() {
+    var shop = S.data.shop;
+    function row(label, value) { return '<div class="sum"><span>' + label + "</span><span>" + (value ? esc(value) : '<i class="tbd">уточняется</i>') + "</span></div>"; }
+    var html = crumbs([["Главная", "#/"], ["Контакты", ""]]) + "<h1>Контакты</h1>" +
+      '<div class="box">' + row("Магазин", shop.name) + row("Город", shop.city) + row("Телефон", shop.phone) + row("Адрес", shop.address) + row("Часы работы", shop.hours) + "</div>" +
+      '<div class="box"><b>Доставка</b><p class="sub">Курьером по городу ' + esc(shop.city) + ". Время и стоимость доставки менеджер подтвердит после заявки. Самовывоз: адрес уточняется.</p>" +
+      "<b>Оплата</b><p class=\"sub\">Наличными при получении или переводом. В приложении деньги не списываются: способ оплаты менеджер подтвердит вместе с заявкой.</p>" +
+      "<b>Как оформить</b><p class=\"sub\">Соберите корзину и отправьте заявку из магазина, открытого кнопкой «🛍 Магазин» в чате с ботом @" + esc(shop.bot) + ".</p></div>" +
+      '<button class="btn" data-tg="https://t.me/' + esc(shop.channel) + '" style="width:100%;margin-top:12px">📢 Канал @' + esc(shop.channel) + "</button>" +
+      '<button class="more" data-tg="https://t.me/' + esc(shop.bot) + '">💬 Чат с ботом @' + esc(shop.bot) + "</button>" +
+      '<p class="note">Табачная продукция только для лиц старше 18 лет. Фото и описания взяты с официальных сайтов производителей.</p>';
+    view.innerHTML = html;
+    cartMain();
+  }
+
+  // ---------- Поделиться корзиной ----------
+  // Код: «a» и по 3 символа на позицию (номер товара в каталоге base36 из 2 знаков + количество 1–35).
+  function cartCode() {
+    if (S.order.length > 1296) return "";
+    var s = "a";
+    cartLines().forEach(function (l) {
+      if (!l.v || S.idx[l.id] == null) return;
+      s += ("0" + S.idx[l.id].toString(36)).slice(-2) + Math.max(1, Math.min(35, l.n)).toString(36);
+    });
+    return s.length > 1 ? s : "";
+  }
+  function decodeCart(code) {
+    if (!/^a(?:[0-9a-z]{3})+$/.test(code || "")) return null;
+    var out = {}, n = 0;
+    for (var k = 1; k < code.length; k += 3) {
+      var v = S.order[parseInt(code.substr(k, 2), 36)], q = parseInt(code.charAt(k + 2), 36);
+      if (v && q > 0) { out[v.id] = Math.min(99, (out[v.id] || 0) + q); n++; }
+    }
+    return n ? out : null;
+  }
+  function botLink(code) { return code && ("c_" + code).length <= 64 ? "https://t.me/" + BOT + "?start=c_" + code : "https://t.me/" + BOT; }
+  function pagesLink(code) { return location.origin + location.pathname + "#cart=" + code; }
+  function shareSheet() {
+    var code = cartCode();
+    if (!code) { toast("Не получилось собрать ссылку"); return; }
+    var fits = ("c_" + code).length <= 64;
+    var link = fits ? botLink(code) : pagesLink(code);
+    var text = "Моя корзина в Beef Shisha: " + cartCount() + " шт. Откройте ссылку, корзина подставится в магазин.";
+    var sheet = document.getElementById("sheet");
+    sheet.innerHTML = '<div class="panel"><h3>Поделиться корзиной</h3><p class="sub">' +
+      (fits ? "Ссылка откроет бота @" + BOT + ", а магазин сразу покажет эту корзину." : "Корзина большая для ссылки на бота (до 20 позиций): ссылка откроет её на сайте магазина, оттуда можно перейти в бота.") +
+      '</p><input class="input" id="shareLink" readonly value="' + esc(link) + '">' +
+      '<button class="btn" id="shareTg" style="width:100%;margin-top:10px">Отправить в Telegram</button>' +
+      '<button class="more" id="shareCopy">Скопировать ссылку</button></div>';
+    sheet.hidden = false;
+    sheet.onclick = function (e) {
+      if (e.target === sheet) { sheet.hidden = true; return; }
+      if (e.target.id === "shareTg") {
+        var u = "https://t.me/share/url?url=" + encodeURIComponent(link) + "&text=" + encodeURIComponent(text);
+        try { if (inTg && tg.openTelegramLink) tg.openTelegramLink(u); else window.open(u, "_blank"); } catch (err) { window.open(u, "_blank"); }
+      } else if (e.target.id === "shareCopy") copyText(link);
+    };
+  }
+  function copyText(t) {
+    function ok() { toast("Ссылка скопирована"); haptic("ok"); }
+    function manual() {
+      var el = document.getElementById("shareLink");
+      if (el) { el.focus(); el.select(); try { if (document.execCommand("copy")) return ok(); } catch (e) {} }
+      toast("Выделите ссылку и скопируйте");
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(ok, manual); else manual();
+  }
+  function incomingCart() {
+    var code = null, fromHash = false;
+    try { code = new URLSearchParams(location.search).get("cart"); } catch (e) {}
+    var m = /^#cart=([0-9a-z]+)/.exec(location.hash || "");
+    if (m) { code = m[1]; fromHash = true; }
+    if (!code) return;
+    if (fromHash) { try { history.replaceState(null, "", location.pathname + location.search + "#/cart"); } catch (e) { location.hash = "#/cart"; } }
+    var seen = load("bs_imported", []);
+    if (!fromHash && seen.indexOf(code) !== -1) return; // ссылка уже открывалась: кнопка внизу хранит её до следующего /start
+    seen.push(code); save("bs_imported", seen.slice(-30));
+    var items = decodeCart(code);
+    if (!items) { toast("Ссылка на корзину устарела"); return; }
+    S.pendingCart = items;
+  }
+  function applyShared(items) {
+    var ids = Object.keys(items), pieces = 0;
+    ids.forEach(function (id) { pieces += items[id]; });
+    if (!cartCount()) { S.cart = items; saveCart(); toast("Корзина из ссылки загружена"); go("#/cart"); return; }
+    var sheet = document.getElementById("sheet");
+    sheet.innerHTML = '<div class="panel"><h3>Корзина по ссылке</h3><p class="sub">' + ids.length + " поз., " + pieces + " шт. В вашей корзине уже " + cartCount() + " шт.</p>" +
+      '<button class="btn" data-sc="replace" style="width:100%">Заменить мою корзину</button>' +
+      '<button class="more" data-sc="merge">Добавить к моей</button><button class="more" data-sc="keep">Оставить мою</button></div>';
+    sheet.hidden = false;
+    sheet.onclick = function (e) {
+      var b = e.target.closest("[data-sc]");
+      if (!b && e.target !== sheet) return;
+      var how = b ? b.dataset.sc : "keep";
+      if (how === "replace") S.cart = items;
+      if (how === "merge") ids.forEach(function (id) { S.cart[id] = Math.min(99, (S.cart[id] || 0) + items[id]); });
+      if (how !== "keep") { saveCart(); toast("Корзина обновлена"); }
+      sheet.hidden = true;
+      go("#/cart");
+    };
+  }
+
   // ---------- События ----------
   document.addEventListener("click", function (e) {
-    var t = e.target.closest("[data-add],[data-fav],[data-inc],[data-dec],[data-del],[data-link],[data-tg]");
+    var t = e.target.closest("[data-add],[data-fav],[data-inc],[data-dec],[data-del],[data-link],[data-tg],[data-age],[data-repeat]");
     if (!t) return;
     e.preventDefault();
     if (t.dataset.add) { var id = t.dataset.add; S.cart[id] = Math.min(99, (S.cart[id] || 0) + 1); saveCart(); haptic("ok"); toast("Добавлено в корзину"); t.textContent = "✓ В корзине"; t.classList.add("in"); cartMain(); }
@@ -435,6 +644,8 @@
     else if (t.dataset.dec) { var k = t.dataset.dec; if (S.cart[k] > 1) S.cart[k]--; else delete S.cart[k]; saveCart(); haptic("light"); cart(); }
     else if (t.dataset.del) { delete S.cart[t.dataset.del]; saveCart(); cart(); }
     else if (t.dataset.link) openLink(t.dataset.link);
+    else if (t.dataset.age) { if (t.dataset.age === "yes") { setAge(true); haptic("ok"); render(); } else { haptic("error"); ageScreen(true); } }
+    else if (t.dataset.repeat) repeatOrder(t.dataset.repeat);
     else if (t.dataset.tg) { try { tg.openTelegramLink(t.dataset.tg); } catch (err) { openLink(t.dataset.tg); } }
   });
   document.getElementById("searchForm").addEventListener("submit", function (e) {
@@ -471,13 +682,16 @@
   }
   function pullCloud(done) {
     var c = cloud(); if (!c) return done();
-    var fin = false, t = setTimeout(function () { if (!fin) { fin = true; done(); } }, 1200);
+    var fin = false, t = setTimeout(function () { if (!fin) { fin = true; done(); } }, 1500);
     try {
-      c.getItem("cart", function (err, val) {
+      c.getItems(["cart", "age", "orders"], function (err, vals) {
         if (fin) return; fin = true; clearTimeout(t);
-        if (!err && val && !cartCount()) {
-          val.split(";").forEach(function (p) { var a = p.split(":"); var n = parseInt(a[1], 10); if (a[0] && n > 0) S.cart[a[0]] = Math.min(99, n); });
+        vals = (!err && vals) || {};
+        if (vals.cart && !cartCount()) {
+          vals.cart.split(";").forEach(function (p) { var a = p.split(":"); var n = parseInt(a[1], 10); if (a[0] && n > 0) S.cart[a[0]] = Math.min(99, n); });
         }
+        if (vals.age === "1" && !S.age) { S.age = true; save("bs_age", true); }
+        if (vals.orders) { try { mergeOrders(JSON.parse(vals.orders)); } catch (e) {} }
         done();
       });
     } catch (e) { if (!fin) { fin = true; clearTimeout(t); done(); } }
@@ -488,6 +702,7 @@
     index(data);
     Object.keys(S.cart).forEach(function (id) { if (!S.byVariant[id]) delete S.cart[id]; });
     S.fav = S.fav.filter(function (id) { return S.byFlavor[id]; });
+    incomingCart();
     badges();
     render();
   }).catch(function () { view.innerHTML = '<div class="empty">Не удалось загрузить каталог. Закройте и откройте магазин ещё раз.</div>'; });
