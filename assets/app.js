@@ -533,14 +533,12 @@
   // ---------- Контакты ----------
   function infoPage() {
     var shop = S.data.shop;
-    function row(label, value) { return '<div class="sum"><span>' + label + "</span><span>" + (value ? esc(value) : '<i class="tbd">уточняется</i>') + "</span></div>"; }
     var html = crumbs([["Главная", "#/"], ["Контакты", ""]]) + "<h1>Контакты</h1>" +
-      '<div class="box">' + row("Магазин", shop.name) + row("Город", shop.city) + row("Телефон", shop.phone) + row("Адрес", shop.address) + row("Часы работы", shop.hours) + "</div>" +
-      '<div class="box"><b>Доставка</b><p class="sub">Курьером по городу ' + esc(shop.city) + ". Время и стоимость доставки менеджер подтвердит после заявки. Самовывоз: адрес уточняется.</p>" +
+      '<div class="box"><div class="sum"><span>Telegram</span><a href="https://t.me/kostinroma" data-tg="https://t.me/kostinroma"><b>@kostinroma</b></a></div></div>' +
+      '<button class="btn" data-tg="https://t.me/kostinroma" style="width:100%">✈️ Написать @kostinroma</button>' +
+      '<div class="box"><b>Доставка</b><p class="sub">Курьером по городу ' + esc(shop.city) + ". Время и стоимость доставки менеджер подтвердит после заявки. Возможен самовывоз.</p>" +
       "<b>Оплата</b><p class=\"sub\">Наличными при получении или переводом. В приложении деньги не списываются: способ оплаты менеджер подтвердит вместе с заявкой.</p>" +
       "<b>Как оформить</b><p class=\"sub\">Соберите корзину и отправьте заявку из магазина, открытого кнопкой «🛍 Магазин» в чате с ботом @" + esc(shop.bot) + ".</p></div>" +
-      '<button class="btn" data-tg="https://t.me/' + esc(shop.channel) + '" style="width:100%;margin-top:12px">📢 Канал @' + esc(shop.channel) + "</button>" +
-      '<button class="more" data-tg="https://t.me/' + esc(shop.bot) + '">💬 Чат с ботом @' + esc(shop.bot) + "</button>" +
       '<p class="note">Табачная продукция только для лиц старше 18 лет. Фото и описания взяты с официальных сайтов производителей.</p>';
     view.innerHTML = html;
     cartMain();
@@ -646,7 +644,7 @@
     else if (t.dataset.link) openLink(t.dataset.link);
     else if (t.dataset.age) { if (t.dataset.age === "yes") { setAge(true); haptic("ok"); render(); } else { haptic("error"); ageScreen(true); } }
     else if (t.dataset.repeat) repeatOrder(t.dataset.repeat);
-    else if (t.dataset.tg) { try { tg.openTelegramLink(t.dataset.tg); } catch (err) { openLink(t.dataset.tg); } }
+    else if (t.dataset.tg) { try { if (inTg && tg.openTelegramLink) tg.openTelegramLink(t.dataset.tg); else openLink(t.dataset.tg); } catch (err) { openLink(t.dataset.tg); } }
   });
   document.getElementById("searchForm").addEventListener("submit", function (e) {
     e.preventDefault();
