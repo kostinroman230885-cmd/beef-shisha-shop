@@ -122,3 +122,9 @@ p.f{margin:14px 0 6px;font-size:13px;color:var(--hint)}
 
 
 .box .sum a{color:var(--accent)}
+/* Переключатель языка RU | EN (шапка, экран 18+, страницы корзин) */
+.lang,.langgate{display:flex;border-radius:10px;background:var(--bg2);padding:2px;flex:none}
+.lang button,.langgate button{border:0;background:transparent;color:var(--hint);font:700 12px/1 inherit;font-family:inherit;padding:7px 8px;border-radius:8px;cursor:pointer;letter-spacing:.3px}
+.lang button.on,.langgate button.on{background:var(--accent);color:#fff}
+.langgate{width:max-content;margin:0 auto 14px}
+.top .lang{margin-left:2px}

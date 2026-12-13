@@ -3,7 +3,27 @@
   var tg = window.Telegram && window.Telegram.WebApp;
   var inTg = !!(tg && tg.initData);
   var view = document.getElementById("view");
-  var LEVELS = { light: ["Лёгкая", "#2ea043"], medium: ["Средняя", "#d29922"], strong: ["Крепкая", "#e0532f"] };
+  // ---------- Язык (RU / EN) ----------
+  // Порядок: ?lang=en|ru в адресе, выбор в localStorage (bs_lang), язык Telegram, язык браузера вне Telegram, иначе ru.
+  var CIS = /^(ru|uk|be|kk)/i;
+  var LANG = detectLang();
+  var EN = null; // переводы каталога (data/catalog_en.json), грузятся только для английского
+  function detectLang() {
+    try { var q = new URLSearchParams(location.search).get("lang"); if (q === "en" || q === "ru") { localStorage.setItem("bs_lang", JSON.stringify(q)); return q; } } catch (e) {}
+    try { var st = JSON.parse(localStorage.getItem("bs_lang")); if (st === "en" || st === "ru") return st; } catch (e) {}
+    try { var c = tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.language_code; if (c) return CIS.test(c) ? "ru" : "en"; } catch (e) {}
+    try { if (!(tg && tg.initData) && navigator.language) return CIS.test(navigator.language) ? "ru" : "en"; } catch (e) {}
+    return "ru";
+  }
+  function isEn() { return LANG === "en"; }
+  function T(ru, en) { return LANG === "en" ? en : ru; }
+  var LEVELS, PAYMENTS, METHODS;
+  function consts() {
+    LEVELS = { light: [T("Лёгкая", "Light"), "#2ea043"], medium: [T("Средняя", "Medium"), "#d29922"], strong: [T("Крепкая", "Strong"), "#e0532f"] };
+    PAYMENTS = { cash: T("Наличными при получении", "Cash on delivery"), transfer: T("Переводом", "Bank transfer"), ask: T("Уточнить у менеджера", "Discuss with the manager") };
+    METHODS = { delivery: T("Доставка курьером", "Courier delivery"), pickup: T("Самовывоз", "Pickup") };
+  }
+  consts();
   var PAGE = 24;
   var S = {
     data: null, flavors: [], byFlavor: {}, byVariant: {}, brands: {}, lines: {},
@@ -12,8 +32,6 @@
   };
   var BOT = "beefshisha_bot";
   var mainHandler = null;
-  var PAYMENTS = { cash: "Наличными при получении", transfer: "Переводом", ask: "Уточнить у менеджера" };
-  var METHODS = { delivery: "Доставка курьером", pickup: "Самовывоз" };
   S.orders = load("bs_orders", []);
 
   function load(k, d) { try { var v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } }
@@ -38,6 +56,7 @@
           f.brand = b; f.line = l; b.count++;
           var nm = splitName(f.name); f.ru = nm[0]; f.en = nm[1];
           f.hay = norm(b.name + " " + l.name + " " + f.name);
+          f.title = f.ru; f.alt = f.en; f.dtext = f.desc; f.str = f.strength;
           f.sizes = f.variants.map(function (v) { return v.size; }).filter(Boolean);
           f.cover = null;
           f.variants.forEach(function (v) { v.flavor = f; S.byVariant[v.id] = v; S.idx[v.id] = S.order.length; S.order.push(v); if (!f.cover && v.img) f.cover = v.img; });
@@ -46,8 +65,53 @@
       });
     });
   }
+  // Подписи каталога на выбранном языке: f.title (название), f.alt (второе название), f.dtext, f.str, l.title, b.title.
+  function localize() {
+    var en = isEn() && EN;
+    S.data.brands.forEach(function (b) {
+      b.title = en && EN.brands[b.id] || b.name;
+      b.lines.forEach(function (l) {
+        var le = en && EN.lines[l.id] || {};
+        l.title = le.n || l.name; l.str = le.s || l.strength;
+        l.flavors.forEach(function (f) {
+          var fe = en && EN.flavors[f.id] || {};
+          if (en) {
+            f.title = fe.n || f.en || f.ru;
+            f.alt = f.title !== f.ru ? f.ru : "";
+            f.dtext = fe.d || f.desc; f.str = fe.s || f.strength;
+            if (!f.hayEn) f.hayEn = norm((fe.n || "") + " " + (le.n || "") + " " + (EN.brands[b.id] || ""));
+          } else { f.title = f.ru; f.alt = f.en; f.dtext = f.desc; f.str = f.strength; }
+        });
+      });
+    });
+  }
+  function sz(size) { if (!size) return ""; if (isEn()) { var m = /^(\d+)\s*г$/.exec(size); if (m) return m[1] + " g"; if (EN && EN.sizes[size]) return EN.sizes[size]; } return size; }
+  function city() { return isEn() && EN && EN.shop.city || S.data.shop.city; }
+  function loadEn() {
+    if (EN) return Promise.resolve(EN);
+    return fetch("data/catalog_en.json?v=" + (window.BS_V || "1")).then(function (r) { if (!r.ok) throw new Error("en"); return r.json(); }).then(function (d) { EN = d; return d; }).catch(function () { EN = { shop: {}, brands: {}, lines: {}, flavors: {}, sizes: {} }; return EN; });
+  }
+  function staticTexts() {
+    document.documentElement.lang = LANG;
+    document.title = T("Beef Shisha · Магазин", "Beef Shisha · Shop");
+    var q = document.getElementById("q"); if (q) q.placeholder = T("Поиск: вкус, бренд, линейка", "Search: flavor, brand, line");
+    var fv = document.querySelector('a[href="#/fav"]'); if (fv) fv.setAttribute("aria-label", T("Избранное", "Favorites"));
+    var ct = document.querySelector('a[href="#/cart"]'); if (ct) ct.setAttribute("aria-label", T("Корзина", "Cart"));
+    var sw = document.getElementById("lang");
+    if (sw) sw.innerHTML = '<button type="button" data-lang="ru" class="' + (isEn() ? "" : "on") + '">RU</button><button type="button" data-lang="en" class="' + (isEn() ? "on" : "") + '">EN</button>';
+  }
+  function setLang(l) {
+    if (l !== "ru" && l !== "en") return;
+    try { localStorage.setItem("bs_lang", JSON.stringify(l)); } catch (e) {}
+    if (l === LANG) { staticTexts(); return; }
+    LANG = l; consts(); haptic("light");
+    (l === "en" ? loadEn() : Promise.resolve()).then(function () {
+      staticTexts();
+      if (S.data) { localize(); render(); } else ageScreen();
+    });
+  }
   function grams(size) { var m = /^(\d+)\s*г$/.exec(size || ""); return m ? +m[1] : null; }
-  function lineLabel(f) { return f.brand.lines.length > 1 ? f.brand.name + " · " + f.line.name : f.brand.name; }
+  function lineLabel(f) { return f.brand.lines.length > 1 ? f.brand.title + " · " + f.line.title : f.brand.title; }
   function cartCount() { var n = 0; for (var k in S.cart) n += S.cart[k]; return n; }
   function inCart(f) { return f.variants.some(function (v) { return S.cart[v.id]; }); }
   function isFav(f) { return S.fav.indexOf(f.id) !== -1; }
@@ -56,7 +120,7 @@
     document.getElementById("cartCount").textContent = cartCount() || "";
     document.getElementById("favCount").textContent = S.fav.length || "";
   }
-  function priceLabel(v) { return v && v.price != null ? Number(v.price).toLocaleString("ru-RU") + " ₫" : "Цена по запросу"; }
+  function priceLabel(v) { return v && v.price != null ? Number(v.price).toLocaleString(isEn() ? "en-US" : "ru-RU") + " ₫" : T("Цена по запросу", "Price on request"); }
 
   // ---------- Главная кнопка Telegram ----------
   function setMain(text, fn) {
@@ -75,7 +139,7 @@
   function onMain() { if (mainHandler) mainHandler(); }
   function cartMain() {
     var n = cartCount();
-    if (n) setMain("Корзина · " + n + " шт.", function () { go("#/cart"); }); else hideMain();
+    if (n) setMain(T("Корзина · " + n + " шт.", "Cart · " + n + " pcs"), function () { go("#/cart"); }); else hideMain();
   }
 
   // ---------- Маршруты ----------
@@ -116,11 +180,11 @@
 
   function tabs(p, q) {
     var cur = p[0] === "brand" ? p[1] : (p[0] === "line" && S.lines[p[1]] ? S.lines[p[1]].brand.id : (p[0] === "catalog" ? (q.get("brand") || "all") : ""));
-    var html = '<a class="tab' + (!p.length ? " on" : "") + '" href="#/">Главная</a>' +
-      '<a class="tab' + (cur === "all" ? " on" : "") + '" href="#/catalog">Весь каталог</a>';
-    S.data.brands.forEach(function (b) { html += '<a class="tab' + (cur === b.id ? " on" : "") + '" href="#/brand/' + b.id + '">' + esc(b.name) + "</a>"; });
-    html += '<a class="tab' + (p[0] === "orders" ? " on" : "") + '" href="#/orders">Мои заказы</a>' +
-      '<a class="tab' + (p[0] === "info" ? " on" : "") + '" href="#/info">Контакты</a>';
+    var html = '<a class="tab' + (!p.length ? " on" : "") + '" href="#/">' + T("Главная", "Home") + '</a>' +
+      '<a class="tab' + (cur === "all" ? " on" : "") + '" href="#/catalog">' + T("Весь каталог", "Full catalog") + '</a>';
+    S.data.brands.forEach(function (b) { html += '<a class="tab' + (cur === b.id ? " on" : "") + '" href="#/brand/' + b.id + '">' + esc(b.title) + "</a>"; });
+    html += '<a class="tab' + (p[0] === "orders" ? " on" : "") + '" href="#/orders">' + T("Мои заказы", "My orders") + '</a>' +
+      '<a class="tab' + (p[0] === "info" ? " on" : "") + '" href="#/info">' + T("Контакты", "Contacts") + '</a>';
     document.getElementById("tabs").innerHTML = html;
   }
 
@@ -132,47 +196,47 @@
   }
 
   function placeholder(f, big) {
-    var initials = f.brand.name.replace(/[^A-Za-zА-Яа-я]/g, "").slice(0, 2).toUpperCase();
-    return '<div class="ph"><b>' + esc(initials) + "</b>" + (big ? "Фото от производителя пока нет" : "нет фото") + "</div>";
+    var initials = (f.brand.title || f.brand.name).replace(/[^A-Za-zА-Яа-я]/g, "").slice(0, 2).toUpperCase();
+    return '<div class="ph"><b>' + esc(initials) + "</b>" + (big ? T("Фото от производителя пока нет", "No photo from the manufacturer yet") : T("нет фото", "no photo")) + "</div>";
   }
   function imgTag(img, f, size, big) {
     if (!img) return placeholder(f, big);
-    return '<img loading="lazy" decoding="async" src="' + img[size] + '" alt="' + esc(f.ru) + '">';
+    return '<img loading="lazy" decoding="async" src="' + img[size] + '" alt="' + esc(f.title) + '">';
   }
 
   function card(f) {
     var lv = LEVELS[f.level];
-    var sizes = f.sizes.length ? f.sizes.join(" · ") : "";
+    var sizes = f.sizes.length ? f.sizes.map(sz).join(" · ") : "";
     var one = f.variants.length === 1;
     var added = inCart(f);
     return '<div class="card">' +
       '<a href="#/p/' + f.id + '">' + imgTag(f.cover, f, "s") + "</a>" +
       (lv ? '<span class="badge" style="background:' + lv[1] + '">' + lv[0] + "</span>" : "") +
       '<button class="fav" data-fav="' + f.id + '">' + (isFav(f) ? "♥" : "♡") + "</button>" +
-      '<a class="body" href="#/p/' + f.id + '"><span class="name">' + esc(f.ru) + "</span>" +
+      '<a class="body" href="#/p/' + f.id + '"><span class="name">' + esc(f.title) + "</span>" +
       '<span class="meta">' + esc(lineLabel(f)) + "</span>" +
       (sizes ? '<span class="meta">' + esc(sizes) + "</span>" : "") +
       '<span class="price">' + priceLabel(f.variants[0]) + "</span></a>" +
       '<div style="padding:0 10px 10px">' +
-      (one ? '<button class="add' + (added ? " in" : "") + '" style="width:100%" data-add="' + f.variants[0].id + '">' + (added ? "✓ В корзине" : "В корзину") + "</button>"
-           : '<a class="add' + (added ? " in" : "") + '" style="display:block;text-align:center" href="#/p/' + f.id + '">' + (added ? "✓ В корзине" : "Выбрать фасовку") + "</a>") +
+      (one ? '<button class="add' + (added ? " in" : "") + '" style="width:100%" data-add="' + f.variants[0].id + '">' + (added ? T("✓ В корзине", "✓ In cart") : T("В корзину", "Add to cart")) + "</button>"
+           : '<a class="add' + (added ? " in" : "") + '" style="display:block;text-align:center" href="#/p/' + f.id + '">' + (added ? T("✓ В корзине", "✓ In cart") : T("Выбрать фасовку", "Choose size")) + "</a>") +
       "</div></div>";
   }
 
   // ---------- Главная ----------
   function home() {
-    var html = '<section class="hero"><h1>Табак и кальяны с доставкой</h1>' +
-      "<p>" + esc(S.data.shop.city) + ". Соберите корзину, менеджер подтвердит сумму и время доставки.</p>" +
-      '<a class="btn" href="#/catalog">Смотреть каталог</a></section>';
-    html += "<h2>Бренды</h2><div class=\"grid\">";
+    var html = '<section class="hero"><h1>' + T("Табак и кальяны с доставкой", "Hookah tobacco and hookahs, delivered") + '</h1>' +
+      "<p>" + esc(city()) + T(". Соберите корзину, менеджер подтвердит сумму и время доставки.", ". Build your cart and the manager will confirm the total and delivery time.") + "</p>" +
+      '<a class="btn" href="#/catalog">' + T("Смотреть каталог", "Browse catalog") + '</a></section>';
+    html += "<h2>" + T("Бренды", "Brands") + "</h2><div class=\"grid\">";
     S.data.brands.forEach(function (b) {
       var cover = null;
       b.lines.some(function (l) { return l.flavors.some(function (f) { if (f.cover) { cover = f.cover; return true; } return false; }); });
       html += '<a class="brand" href="#/brand/' + b.id + '">' +
-        (cover ? '<div class="bimg" style="background-image:url(' + cover.s + ')"></div>' : '<div class="bimg ph"><b>' + esc(b.name.slice(0, 2).toUpperCase()) + "</b></div>") +
-        "<b>" + esc(b.name) + "</b><span>" + b.count + " позиций · " + b.lines.length + (b.lines.length === 1 ? " линейка" : " линеек") + "</span></a>";
+        (cover ? '<div class="bimg" style="background-image:url(' + cover.s + ')"></div>' : '<div class="bimg ph"><b>' + esc(b.title.slice(0, 2).toUpperCase()) + "</b></div>") +
+        "<b>" + esc(b.title) + "</b><span>" + (isEn() ? b.count + " items · " + b.lines.length + (b.lines.length === 1 ? " line" : " lines") : b.count + " позиций · " + b.lines.length + (b.lines.length === 1 ? " линейка" : " линеек")) + "</span></a>";
     });
-    html += "</div><h2>Подбор по крепости</h2><div class=\"chips\">";
+    html += "</div><h2>" + T("Подбор по крепости", "Shop by strength") + "</h2><div class=\"chips\">";
     Object.keys(LEVELS).forEach(function (k) {
       var n = S.flavors.filter(function (f) { return f.level === k; }).length;
       html += '<a class="chip" href="#/catalog?level=' + k + '"><span style="color:' + LEVELS[k][1] + '">●</span> ' + LEVELS[k][0] + " · " + n + "</a>";
@@ -180,12 +244,12 @@
     html += "</div>";
     var fav = S.flavors.filter(isFav);
     if (fav.length) {
-      html += "<h2>Избранное</h2><div class=\"hscroll\">" + fav.slice(0, 10).map(card).join("") + "</div>";
+      html += "<h2>" + T("Избранное", "Favorites") + "</h2><div class=\"hscroll\">" + fav.slice(0, 10).map(card).join("") + "</div>";
     }
-    html += '<h2>Покупателю</h2><div class="grid">' +
-      '<a class="brand" href="#/orders"><div class="bimg ph"><b>📦</b></div><b>Мои заказы</b><span>' + S.orders.length + " в истории</span></a>" +
-      '<a class="brand" href="#/info"><div class="bimg ph"><b>🧭</b></div><b>Контакты</b><span>Доставка, оплата, канал</span></a></div>';
-    html += '<p class="note">Фото и описания взяты с официальных сайтов производителей. Табачная продукция только для лиц старше 18 лет.</p>';
+    html += '<h2>' + T("Покупателю", "For customers") + '</h2><div class="grid">' +
+      '<a class="brand" href="#/orders"><div class="bimg ph"><b>📦</b></div><b>' + T("Мои заказы", "My orders") + '</b><span>' + S.orders.length + T(" в истории", " in history") + "</span></a>" +
+      '<a class="brand" href="#/info"><div class="bimg ph"><b>🧭</b></div><b>' + T("Контакты", "Contacts") + '</b><span>' + T("Доставка, оплата, связь", "Delivery, payment, contact") + '</span></a></div>';
+    html += '<p class="note">' + T("Фото и описания взяты с официальных сайтов производителей. Табачная продукция только для лиц старше 18 лет.", "Photos and descriptions come from the manufacturers' official websites. Tobacco products are for adults 18+ only.") + '</p>';
     view.innerHTML = html;
     cartMain();
   }
@@ -210,30 +274,30 @@
     });
     if (text) {
       var words = norm(text).split(" ").filter(Boolean);
-      list = list.filter(function (f) { return words.every(function (w) { return f.hay.indexOf(w) !== -1; }); });
+      list = list.filter(function (f) { var hay = f.hay + " " + (f.hayEn || ""); return words.every(function (w) { return hay.indexOf(w) !== -1; }); });
     }
-    if (sort === "az") list = list.slice().sort(function (a, b) { return a.ru.localeCompare(b.ru, "ru"); });
+    if (sort === "az") list = list.slice().sort(function (a, b) { return a.title.localeCompare(b.title, LANG); });
     if (sort === "photo") list = list.slice().sort(function (a, b) { return (b.cover ? 1 : 0) - (a.cover ? 1 : 0); });
-    var title = favOnly ? "Избранное" : text ? "Поиск: «" + text + "»" : line ? line.name : brand ? brand.name : level ? LEVELS[level][0] + " крепость" : "Весь каталог";
-    var cr = [["Главная", "#/"]];
-    if (brand) cr.push([brand.name, "#/brand/" + brand.id]);
-    if (line && brand.lines.length > 1) cr.push([line.name, ""]);
+    var title = favOnly ? T("Избранное", "Favorites") : text ? T("Поиск: «" + text + "»", "Search: “" + text + "”") : line ? line.title : brand ? brand.title : level ? T(LEVELS[level][0] + " крепость", LEVELS[level][0] + " strength") : T("Весь каталог", "Full catalog");
+    var cr = [[T("Главная", "Home"), "#/"]];
+    if (brand) cr.push([brand.title, "#/brand/" + brand.id]);
+    if (line && brand.lines.length > 1) cr.push([line.title, ""]);
     if (!brand) cr.push([title, ""]);
     var html = crumbs(cr) + "<h1>" + esc(title) + "</h1>";
-    if (line && line.strength) html += '<div class="sub">Крепость линейки: ' + esc(line.strength) + "</div>";
+    if (line && line.str) html += '<div class="sub">' + T("Крепость линейки: ", "Line strength: ") + esc(line.str) + "</div>";
     if (brand && brand.lines.length > 1) {
       html += '<div class="chips" style="margin:8px 0">' +
-        '<a class="chip' + (!line ? " on" : "") + '" href="#/brand/' + brand.id + '">Все линейки</a>' +
-        brand.lines.map(function (l) { return '<a class="chip' + (line === l ? " on" : "") + '" href="#/line/' + l.id + '">' + esc(l.name) + " · " + l.flavors.length + "</a>"; }).join("") + "</div>";
+        '<a class="chip' + (!line ? " on" : "") + '" href="#/brand/' + brand.id + '">' + T("Все линейки", "All lines") + '</a>' +
+        brand.lines.map(function (l) { return '<a class="chip' + (line === l ? " on" : "") + '" href="#/line/' + l.id + '">' + esc(l.title) + " · " + l.flavors.length + "</a>"; }).join("") + "</div>";
     }
     var active = (size ? 1 : 0) + (level ? 1 : 0) + (sort ? 1 : 0);
-    html += '<div class="toolbar"><button class="chip" id="filters">⚙︎ Фильтры' + (active ? " · " + active : "") + "</button>" +
+    html += '<div class="toolbar"><button class="chip" id="filters">⚙︎ ' + T("Фильтры", "Filters") + (active ? " · " + active : "") + "</button>" +
       '<span class="count">' + list.length + " " + plural(list.length) + "</span></div>";
     if (!list.length) {
-      html += '<div class="empty">' + (favOnly ? "В избранном пока пусто. Нажмите ♡ на карточке вкуса." : "Ничего не нашлось. Попробуйте другой запрос или сбросьте фильтры.") + "</div>";
+      html += '<div class="empty">' + (favOnly ? T("В избранном пока пусто. Нажмите ♡ на карточке вкуса.", "No favorites yet. Tap ♡ on a flavor card.") : T("Ничего не нашлось. Попробуйте другой запрос или сбросьте фильтры.", "Nothing found. Try another search or reset the filters.")) + "</div>";
     } else {
       html += '<div class="grid">' + list.slice(0, S.shown).map(card).join("") + "</div>";
-      if (list.length > S.shown) html += '<button class="more" id="more">Показать ещё ' + Math.min(PAGE, list.length - S.shown) + "</button>";
+      if (list.length > S.shown) html += '<button class="more" id="more">' + T("Показать ещё ", "Show more: ") + Math.min(PAGE, list.length - S.shown) + "</button>";
     }
     view.innerHTML = html;
     var moreBtn = document.getElementById("more");
@@ -241,7 +305,7 @@
     document.getElementById("filters").onclick = function () { filterSheet(q, brand, line); };
     cartMain();
   }
-  function plural(n) { var t = n % 100, l = n % 10; if (t > 10 && t < 15) return "позиций"; if (l === 1) return "позиция"; if (l > 1 && l < 5) return "позиции"; return "позиций"; }
+  function plural(n) { if (isEn()) return n === 1 ? "item" : "items"; var t = n % 100, l = n % 10; if (t > 10 && t < 15) return "позиций"; if (l === 1) return "позиция"; if (l > 1 && l < 5) return "позиции"; return "позиций"; }
 
   function filterSheet(q, brand, line) {
     var sheet = document.getElementById("sheet");
@@ -252,11 +316,11 @@
     var cur = { size: q.get("size") || "", level: q.get("level") || "", sort: q.get("sort") || "" };
     function chip(group, value, label) { return '<button class="chip' + (cur[group] === value ? " on" : "") + '" data-g="' + group + '" data-v="' + value + '">' + label + "</button>"; }
     function draw() {
-      var html = '<div class="panel"><h3>Фильтры</h3>';
-      if (sizes.length) html += '<div class="group"><p>Граммовка</p><div class="chips">' + chip("size", "", "Любая") + sizes.map(function (s) { return chip("size", s, esc(s)); }).join("") + "</div></div>";
-      html += '<div class="group"><p>Крепость</p><div class="chips">' + chip("level", "", "Любая") + Object.keys(LEVELS).map(function (k) { return chip("level", k, LEVELS[k][0]); }).join("") + "</div></div>";
-      html += '<div class="group"><p>Сортировка</p><div class="chips">' + chip("sort", "", "Как у производителя") + chip("sort", "az", "По алфавиту") + chip("sort", "photo", "Сначала с фото") + "</div></div>";
-      html += '<button class="btn" id="apply" style="width:100%">Показать</button></div>';
+      var html = '<div class="panel"><h3>' + T("Фильтры", "Filters") + '</h3>';
+      if (sizes.length) html += '<div class="group"><p>' + T("Граммовка", "Weight") + '</p><div class="chips">' + chip("size", "", T("Любая", "Any")) + sizes.map(function (s) { return chip("size", s, esc(sz(s))); }).join("") + "</div></div>";
+      html += '<div class="group"><p>' + T("Крепость", "Strength") + '</p><div class="chips">' + chip("level", "", T("Любая", "Any")) + Object.keys(LEVELS).map(function (k) { return chip("level", k, LEVELS[k][0]); }).join("") + "</div></div>";
+      html += '<div class="group"><p>' + T("Сортировка", "Sort") + '</p><div class="chips">' + chip("sort", "", T("Как у производителя", "Manufacturer order")) + chip("sort", "az", T("По алфавиту", "A to Z")) + chip("sort", "photo", T("Сначала с фото", "With photo first")) + "</div></div>";
+      html += '<button class="btn" id="apply" style="width:100%">' + T("Показать", "Apply") + '</button></div>';
       sheet.innerHTML = html;
     }
     draw();
@@ -279,50 +343,51 @@
   // ---------- Карточка товара ----------
   function product(id, vi) {
     var f = S.byFlavor[id];
-    if (!f) { view.innerHTML = '<div class="empty">Товар не найден.</div>'; hideMain(); return; }
+    if (!f) { view.innerHTML = '<div class="empty">' + T("Товар не найден.", "Product not found.") + '</div>'; hideMain(); return; }
     vi = Math.min(Math.max(vi || 0, 0), f.variants.length - 1);
     var v = f.variants[vi];
     var img = v.img || f.cover;
     var lv = LEVELS[f.level];
     var qty = product.qty && product.qty.id === v.id ? product.qty.n : 1;
-    var cr = [["Главная", "#/"], [f.brand.name, "#/brand/" + f.brand.id]];
-    if (f.brand.lines.length > 1) cr.push([f.line.name, "#/line/" + f.line.id]);
-    cr.push([f.ru, ""]);
-    var word = f.sizes.every(function (s) { return grams(s); }) ? "Фасовка" : "Вариант";
+    var cr = [[T("Главная", "Home"), "#/"], [f.brand.title, "#/brand/" + f.brand.id]];
+    if (f.brand.lines.length > 1) cr.push([f.line.title, "#/line/" + f.line.id]);
+    cr.push([f.title, ""]);
+    var word = f.sizes.every(function (s) { return grams(s); }) ? T("Фасовка", "Size") : T("Вариант", "Option");
     var html = '<div class="product">' + crumbs(cr) +
       '<div class="pimg">' + imgTag(img, f, "l", true) +
       (lv ? '<span class="badge" style="background:' + lv[1] + '">' + lv[0] + "</span>" : "") +
       '<button class="fav" data-fav="' + f.id + '">' + (isFav(f) ? "♥" : "♡") + "</button></div>" +
-      "<h1>" + esc(f.ru) + "</h1>" + (f.en ? '<div class="en">' + esc(f.en) + "</div>" : "") +
+      "<h1>" + esc(f.title) + "</h1>" + (f.alt ? '<div class="en">' + esc(f.alt) + "</div>" : "") +
       '<div class="box">';
     if (f.variants.length > 1) {
       html += '<div class="sub" style="margin:0 0 6px">' + word + '</div><div class="chips">' + f.variants.map(function (x, i) {
-        return '<a class="chip' + (i === vi ? " on" : "") + '" href="#/p/' + f.id + "?v=" + i + '">' + esc(x.size || "—") + (S.cart[x.id] ? " ✓" : "") + "</a>";
+        return '<a class="chip' + (i === vi ? " on" : "") + '" href="#/p/' + f.id + "?v=" + i + '">' + esc(sz(x.size) || "·") + (S.cart[x.id] ? " ✓" : "") + "</a>";
       }).join("") + "</div><div style=\"height:12px\"></div>";
     }
     html += '<div class="price-big">' + priceLabel(v) + "</div>" +
-      '<div class="stock">' + (v.inStock ? "В наличии" : "Нет в наличии") + "</div>" +
+      '<div class="stock">' + (v.inStock ? T("В наличии", "In stock") : T("Нет в наличии", "Out of stock")) + "</div>" +
       (v.inStock ? '<div style="display:flex;align-items:center;gap:12px;margin-top:10px"><div class="stepper"><button data-q="-1">−</button><span id="qty">' + qty + '</span><button data-q="1">+</button></div>' +
-        (S.cart[v.id] ? '<span class="sub" style="margin:0">В корзине: ' + S.cart[v.id] + "</span>" : "") + "</div>" : "") +
+        (S.cart[v.id] ? '<span class="sub" style="margin:0">' + T("В корзине: ", "In cart: ") + S.cart[v.id] + "</span>" : "") + "</div>" : "") +
       "</div>";
-    html += '<div class="box"><div class="row"><span>Бренд</span><span>' + esc(f.brand.name) + "</span></div>" +
-      '<div class="row"><span>Линейка</span><span>' + esc(f.line.name) + "</span></div>" +
-      (f.strength ? '<div class="row"><span>Крепость</span><span>' + esc(f.strength) + "</span></div>" : "") +
-      (v.size ? '<div class="row"><span>' + word + "</span><span>" + esc(v.size) + "</span></div>" : "") + "</div>";
-    if (f.desc) {
-      html += '<div class="box"><div class="desc">' + esc(f.desc) + "</div>" +
-        (f.descSource ? '<div class="src">Фото и описание: <a href="#" data-link="' + esc(f.descSource) + '">' + esc(host(f.descSource)) + "</a></div>" : "") + "</div>";
+    html += '<div class="box"><div class="row"><span>' + T("Бренд", "Brand") + '</span><span>' + esc(f.brand.title) + "</span></div>" +
+      '<div class="row"><span>' + T("Линейка", "Line") + '</span><span>' + esc(f.line.title) + "</span></div>" +
+      (f.str ? '<div class="row"><span>' + T("Крепость", "Strength") + '</span><span>' + esc(f.str) + "</span></div>" : "") +
+      (v.size ? '<div class="row"><span>' + word + "</span><span>" + esc(sz(v.size)) + "</span></div>" : "") + "</div>";
+    if (f.dtext) {
+      html += '<div class="box"><div class="desc">' + esc(f.dtext) + "</div>" +
+        (isEn() && f.dtext !== f.desc ? '<div class="src">' + "Translated from the manufacturer's Russian description." + "</div>" : "") +
+        (f.descSource ? '<div class="src">' + T("Фото и описание: ", "Photo and description: ") + '<a href="#" data-link="' + esc(f.descSource) + '">' + esc(host(f.descSource)) + "</a></div>" : "") + "</div>";
     } else {
-      html += '<div class="box note" style="margin-top:10px">У производителя нет описания этой позиции на официальном сайте. Подробности подскажет менеджер.</div>';
+      html += '<div class="box note" style="margin-top:10px">' + T("У производителя нет описания этой позиции на официальном сайте. Подробности подскажет менеджер.", "The manufacturer has no description of this item on its official website. The manager can tell you more.") + '</div>';
     }
     var related = f.line.flavors.filter(function (x) { return x !== f; }).slice(0, 10);
-    if (related.length) html += "<h2>Ещё из линейки</h2><div class=\"hscroll\">" + related.map(card).join("") + "</div>";
+    if (related.length) html += "<h2>" + T("Ещё из линейки", "More from this line") + "</h2><div class=\"hscroll\">" + related.map(card).join("") + "</div>";
     html += "</div>";
     view.innerHTML = html;
     function addNow() {
       var n = +document.getElementById("qty").textContent || 1;
       S.cart[v.id] = Math.min(99, (S.cart[v.id] || 0) + n);
-      saveCart(); haptic("ok"); toast("Добавлено в корзину: " + n + " шт.");
+      saveCart(); haptic("ok"); toast(T("Добавлено в корзину: " + n + " шт.", "Added to cart: " + n + " pcs"));
       product.qty = null;
       product(f.id, vi);
     }
@@ -331,10 +396,10 @@
         b.onclick = function () {
           var n = Math.min(99, Math.max(1, (+document.getElementById("qty").textContent || 1) + (+b.dataset.q)));
           document.getElementById("qty").textContent = n; product.qty = { id: v.id, n: n }; haptic("light");
-          setMain("Добавить в корзину · " + n + " шт.", addNow);
+          setMain(T("Добавить в корзину · " + n + " шт.", "Add to cart · " + n + " pcs"), addNow);
         };
       });
-      setMain("Добавить в корзину · " + qty + " шт.", addNow);
+      setMain(T("Добавить в корзину · " + qty + " шт.", "Add to cart · " + qty + " pcs"), addNow);
     } else hideMain();
   }
 
@@ -344,31 +409,31 @@
   }
   function cart() {
     var lines = cartLines();
-    var html = crumbs([["Главная", "#/"], ["Корзина", ""]]) + "<h1>Корзина</h1>";
+    var html = crumbs([[T("Главная", "Home"), "#/"], [T("Корзина", "Cart"), ""]]) + "<h1>" + T("Корзина", "Cart") + "</h1>";
     if (!lines.length) {
-      view.innerHTML = html + '<div class="empty">Корзина пуста.<br><br><a class="btn" href="#/catalog">В каталог</a></div>';
+      view.innerHTML = html + '<div class="empty">' + T("Корзина пуста.", "Your cart is empty.") + '<br><br><a class="btn" href="#/catalog">' + T("В каталог", "To catalog") + '</a></div>';
       hideMain(); return;
     }
     var bad = 0;
     lines.forEach(function (l) {
-      if (!l.v) { bad++; html += '<div class="citem"><div class="info"><b>Позиция больше не продаётся</b></div><button class="del" data-del="' + esc(l.id) + '">✕</button></div>'; return; }
+      if (!l.v) { bad++; html += '<div class="citem"><div class="info"><b>' + T("Позиция больше не продаётся", "This item is no longer sold") + '</b></div><button class="del" data-del="' + esc(l.id) + '">✕</button></div>'; return; }
       var f = l.v.flavor;
       html += '<div class="citem">' + (l.v.img || f.cover ? '<img class="thumb" loading="lazy" src="' + (l.v.img || f.cover).s + '" alt="">' : placeholder(f)) +
-        '<a class="info" href="#/p/' + f.id + "?v=" + f.variants.indexOf(l.v) + '"><b>' + esc(f.ru) + "</b><span>" + esc(lineLabel(f)) + (l.v.size ? " · " + esc(l.v.size) : "") + "</span><br><span>" + priceLabel(l.v) + "</span></a>" +
+        '<a class="info" href="#/p/' + f.id + "?v=" + f.variants.indexOf(l.v) + '"><b>' + esc(f.title) + "</b><span>" + esc(lineLabel(f)) + (l.v.size ? " · " + esc(sz(l.v.size)) : "") + "</span><br><span>" + priceLabel(l.v) + "</span></a>" +
         '<div class="stepper"><button data-dec="' + l.id + '">−</button><span>' + l.n + '</span><button data-inc="' + l.id + '">+</button></div></div>';
     });
     var count = cartCount();
-    html += '<div class="box"><div class="sum"><span>Товаров</span><span>' + count + " шт.</span></div>" +
-      '<div class="sum"><span>Итого</span><span>подтвердит менеджер</span></div>' +
-      '<div class="note">Цены сейчас по запросу: менеджер назовёт сумму и способ оплаты при подтверждении. Оплата в приложении не списывается.</div></div>' +
-      '<button class="more share" id="share">🔗 Поделиться корзиной</button>' +
-      '<button class="more" id="clear">Очистить корзину</button>';
+    html += '<div class="box"><div class="sum"><span>' + T("Товаров", "Items") + '</span><span>' + count + T(" шт.", " pcs") + "</span></div>" +
+      '<div class="sum"><span>' + T("Итого", "Total") + '</span><span>' + T("подтвердит менеджер", "confirmed by the manager") + '</span></div>' +
+      '<div class="note">' + T("Цены сейчас по запросу: менеджер назовёт сумму и способ оплаты при подтверждении. Оплата в приложении не списывается.", "Prices are on request: the manager will confirm the total and payment method. Nothing is charged in the app.") + '</div></div>' +
+      '<button class="more share" id="share">🔗 ' + T("Поделиться корзиной", "Share cart") + '</button>' +
+      '<button class="more" id="clear">' + T("Очистить корзину", "Clear cart") + '</button>';
     view.innerHTML = html;
     document.getElementById("clear").onclick = function () { S.cart = {}; saveCart(); haptic("medium"); cart(); };
     document.getElementById("share").onclick = shareSheet;
     if (bad) hideMain();
-    else if (!inTg) setMain("Оформить в Telegram · " + count + " шт.", function () { openLink(botLink(cartCode())); });
-    else setMain("Оформить заявку · " + count + " шт.", function () { go("#/checkout"); });
+    else if (!inTg) setMain(T("Оформить в Telegram · " + count + " шт.", "Order in Telegram · " + count + " pcs"), function () { openLink(botLink(cartCode())); });
+    else setMain(T("Оформить заявку · " + count + " шт.", "Checkout · " + count + " pcs"), function () { go("#/checkout"); });
   }
 
   // ---------- Оформление ----------
@@ -379,35 +444,37 @@
     var method = draft.method === "pickup" ? "pickup" : "delivery";
     var pay = PAYMENTS[draft.payment] ? draft.payment : "ask";
     function radio(name, value, label, cur) { return '<label class="opt"><input type="radio" name="' + name + '" value="' + value + '"' + (cur === value ? " checked" : "") + "><span>" + label + "</span></label>"; }
-    var html = crumbs([["Корзина", "#/cart"], ["Оформление", ""]]) + "<h1>Оформление заявки</h1>" +
-      '<div class="sub">' + cartCount() + " шт. · " + esc(S.data.shop.city) + "</div>" +
+    var addrLabel = function (m) { return m === "pickup" ? T("Примечание к самовывозу", "Pickup note") : T("Адрес доставки", "Delivery address"); };
+    var addrHint = function (m) { return m === "pickup" ? T("Необязательно", "Optional") : T("Улица, дом, отель или ориентир", "Street, building, hotel or landmark"); };
+    var html = crumbs([[T("Корзина", "Cart"), "#/cart"], [T("Оформление", "Checkout"), ""]]) + "<h1>" + T("Оформление заявки", "Checkout") + "</h1>" +
+      '<div class="sub">' + cartCount() + T(" шт. · ", " pcs · ") + esc(city()) + "</div>" +
       '<form id="form" novalidate>' +
-      '<label class="f" for="fname">Имя</label><input class="input" id="fname" name="name" maxlength="60" autocomplete="name" value="' + esc(draft.name || "") + '">' +
-      '<label class="f" for="fphone">Телефон</label><input class="input" id="fphone" name="phone" maxlength="30" type="tel" autocomplete="tel" placeholder="+84 …" value="' + esc(draft.phone || "") + '">' +
-      '<p class="f">Получение</p><div class="opts">' + radio("method", "delivery", "Доставка курьером", method) + radio("method", "pickup", "Самовывоз", method) + "</div>" +
-      '<label class="f" for="faddr" id="laddr">' + (method === "pickup" ? "Примечание к самовывозу" : "Адрес доставки") + '</label><textarea class="input" id="faddr" name="address" maxlength="300" placeholder="' + (method === "pickup" ? "Необязательно" : "Улица, дом, отель или ориентир") + '">' + esc(draft.address || "") + "</textarea>" +
-      '<label class="f" for="fwhen">Когда</label><input class="input" id="fwhen" name="when" maxlength="60" placeholder="Как можно скорее" value="' + esc(draft.when || "") + '">' +
-      '<p class="f">Оплата</p><div class="opts">' + Object.keys(PAYMENTS).map(function (k) { return radio("payment", k, PAYMENTS[k], pay); }).join("") + "</div>" +
-      '<label class="f" for="fcomment">Комментарий</label><textarea class="input" id="fcomment" name="comment" maxlength="300" placeholder="Необязательно">' + esc(draft.comment || "") + "</textarea>" +
-      '<label class="check"><input type="checkbox" id="fage"' + (S.age ? " checked" : "") + "><span>Мне есть 18 лет. Табачная продукция продаётся только совершеннолетним.</span></label>" +
+      '<label class="f" for="fname">' + T("Имя", "Name") + '</label><input class="input" id="fname" name="name" maxlength="60" autocomplete="name" value="' + esc(draft.name || "") + '">' +
+      '<label class="f" for="fphone">' + T("Телефон", "Phone") + '</label><input class="input" id="fphone" name="phone" maxlength="30" type="tel" autocomplete="tel" placeholder="+84 …" value="' + esc(draft.phone || "") + '">' +
+      '<p class="f">' + T("Получение", "Delivery method") + '</p><div class="opts">' + radio("method", "delivery", METHODS.delivery, method) + radio("method", "pickup", METHODS.pickup, method) + "</div>" +
+      '<label class="f" for="faddr" id="laddr">' + addrLabel(method) + '</label><textarea class="input" id="faddr" name="address" maxlength="300" placeholder="' + addrHint(method) + '">' + esc(draft.address || "") + "</textarea>" +
+      '<label class="f" for="fwhen">' + T("Когда", "When") + '</label><input class="input" id="fwhen" name="when" maxlength="60" placeholder="' + T("Как можно скорее", "As soon as possible") + '" value="' + esc(draft.when || "") + '">' +
+      '<p class="f">' + T("Оплата", "Payment") + '</p><div class="opts">' + Object.keys(PAYMENTS).map(function (k) { return radio("payment", k, PAYMENTS[k], pay); }).join("") + "</div>" +
+      '<label class="f" for="fcomment">' + T("Комментарий", "Comment") + '</label><textarea class="input" id="fcomment" name="comment" maxlength="300" placeholder="' + T("Необязательно", "Optional") + '">' + esc(draft.comment || "") + "</textarea>" +
+      '<label class="check"><input type="checkbox" id="fage"' + (S.age ? " checked" : "") + "><span>" + T("Мне есть 18 лет. Табачная продукция продаётся только совершеннолетним.", "I am 18 or older. Tobacco products are sold to adults only.") + "</span></label>" +
       "" + '<div class="err" id="err" hidden></div>' +
-      '<div class="note">Оплата в приложении не списывается. Менеджер подтвердит сумму, время и способ оплаты.</div></form>';
+      '<div class="note">' + T("Оплата в приложении не списывается. Менеджер подтвердит сумму, время и способ оплаты.", "Nothing is charged in the app. The manager will confirm the total, time and payment method.") + '</div></form>';
     view.innerHTML = html;
     var form = document.getElementById("form");
     function val(name) { var el = form.querySelector('input[name="' + name + '"]:checked'); return el ? el.value : ""; }
     form.oninput = form.onchange = function () {
       var m = val("method");
-      document.getElementById("laddr").textContent = m === "pickup" ? "Примечание к самовывозу" : "Адрес доставки";
-      form.address.placeholder = m === "pickup" ? "Необязательно" : "Улица, дом, отель или ориентир";
+      document.getElementById("laddr").textContent = addrLabel(m);
+      form.address.placeholder = addrHint(m);
       save("bs_form", { name: form.name.value, phone: form.phone.value, address: form.address.value, when: form.when.value, comment: form.comment.value, method: m, payment: val("payment") });
     };
-    setMain("Отправить заявку", submit);
+    setMain(T("Отправить заявку", "Send order"), submit);
   }
   function fail(text, withChat) {
     var e = document.getElementById("err");
     if (e) {
       e.textContent = text;
-      if (withChat && inTg) { var b = document.createElement("button"); b.type = "button"; b.className = "more"; b.setAttribute("data-tg", "https://t.me/" + BOT + "?start=shop"); b.textContent = "Открыть чат с ботом"; e.appendChild(b); }
+      if (withChat && inTg) { var b = document.createElement("button"); b.type = "button"; b.className = "more"; b.setAttribute("data-tg", "https://t.me/" + BOT + "?start=shop"); b.textContent = T("Открыть чат с ботом", "Open chat with the bot"); e.appendChild(b); }
       e.hidden = false;
     }
     haptic("error"); mainProgress(false); submit.busy = false;
@@ -422,16 +489,16 @@
     var age = document.getElementById("fage").checked;
     var method = (form.querySelector('input[name="method"]:checked') || {}).value || "delivery";
     var pay = (form.querySelector('input[name="payment"]:checked') || {}).value || "ask";
-    if (!form.name.value.trim()) return fail("Укажите имя.");
-    if (!form.phone.value.trim()) return fail("Укажите телефон.");
-    if (method === "delivery" && form.address.value.trim().length < 4) return fail("Укажите адрес доставки.");
-    if (!age) return fail("Подтвердите, что вам есть 18 лет.");
+    if (!form.name.value.trim()) return fail(T("Укажите имя.", "Please enter your name."));
+    if (!form.phone.value.trim()) return fail(T("Укажите телефон.", "Please enter your phone number."));
+    if (method === "delivery" && form.address.value.trim().length < 4) return fail(T("Укажите адрес доставки.", "Please enter the delivery address."));
+    if (!age) return fail(T("Подтвердите, что вам есть 18 лет.", "Please confirm that you are 18 or older."));
     var items = cartLines().filter(function (l) { return l.v; }).map(function (l) { return [l.id, Math.min(99, l.n)]; });
-    if (items.length > 50) return fail("В одной заявке не больше 50 позиций. Уберите лишнее и отправьте остальное отдельной заявкой.");
+    if (items.length > 50) return fail(T("В одной заявке не больше 50 позиций. Уберите лишнее и отправьте остальное отдельной заявкой.", "One order can have up to 50 items. Remove some and send the rest as a separate order."));
     var ref = newRef();
     var ctx = {
       ref: ref, name: cut(form.name.value, 60), phone: cut(form.phone.value, 30), address: cut(form.address.value, 300),
-      when: cut(form.when.value || "Как можно скорее", 60), comment: cut(form.comment.value, 300), method: method, pay: pay, items: items,
+      when: cut(form.when.value || T("Как можно скорее", "As soon as possible"), 60), comment: cut(form.comment.value, 300), method: method, pay: pay, items: items,
       backup: S.cart, spRaw: load("bs_sp", null), sp: ""
     };
     if (ctx.spRaw && ctx.spRaw.t && Date.now() - ctx.spRaw.at < 14 * 864e5) ctx.sp = ctx.spRaw.t;
@@ -453,7 +520,7 @@
     setTimeout(function () { relaySend(ctx); }, 2500);
   }
   function compactOrder(ctx) {
-    var o = { v: 1, a: 1, n: ctx.name, p: ctx.phone, d: ctx.address, w: ctx.when, c: ctx.comment, m: ctx.method === "pickup" ? "p" : "d", y: ctx.pay, r: ctx.ref, i: ctx.items };
+    var o = { v: 1, a: 1, l: LANG, n: ctx.name, p: ctx.phone, d: ctx.address, w: ctx.when, c: ctx.comment, m: ctx.method === "pickup" ? "p" : "d", y: ctx.pay, r: ctx.ref, i: ctx.items };
     if (ctx.sp) o.sp = ctx.sp;
     return o;
   }
@@ -471,11 +538,11 @@
   }
   function relaySend(ctx) {
     if (!(inTg && tg.initData && window.BSRelay)) return viaChat(ctx);
-    busyScreen("⏳", "Отправляем заявку…", "Это занимает несколько секунд.");
+    busyScreen("⏳", T("Отправляем заявку…", "Sending your order…"), T("Это занимает несколько секунд.", "This takes a few seconds."));
     var nonce = BSRelay.rand(16), cfg = null;
     var plain = JSON.stringify({ v: 1, init: tg.initData, k: nonce, o: compactOrder(ctx) });
     relayConfig().then(function (c) { cfg = c; return BSRelay.publish(c, plain); }).then(function () {
-      busyScreen("📨", "Заявка отправлена", "Ждём подтверждение от бота…");
+      busyScreen("📨", T("Заявка отправлена", "Order sent"), T("Ждём подтверждение от бота…", "Waiting for the bot to confirm…"));
       return BSRelay.waitAck(cfg, nonce, 30000);
     }, function () { return "fallback"; }).then(function (ack) {
       if (ack === "fallback") return viaChat(ctx);
@@ -483,24 +550,25 @@
       if (ack && ack.ok === false) {
         forgetOrder(ctx.ref); S.cart = ctx.backup; saveCart(); if (ctx.spRaw) save("bs_sp", ctx.spRaw); submit.busy = false; mainProgress(false);
         go("#/checkout");
-        return setTimeout(function () { fail(ack.error || "Заявка не принята. Проверьте данные и отправьте ещё раз."); }, 200);
+        return setTimeout(function () { fail(isEn() ? T("", "The order was not accepted. Check your details and send it again.") + (ack.error ? " (" + ack.error + ")" : "") : (ack.error || "Заявка не принята. Проверьте данные и отправьте ещё раз.")); }, 200);
       }
-      busyScreen("✅", "Заявка отправлена", "Бот передаст её менеджеру, подтверждение с номером BS-… придёт в чат с ботом. Если сообщения нет через несколько минут, напишите @kostinroma.");
+      busyScreen("✅", T("Заявка отправлена", "Order sent"), T("Бот передаст её менеджеру, подтверждение с номером BS-… придёт в чат с ботом. Если сообщения нет через несколько минут, напишите @kostinroma.", "The bot will pass it to the manager, and a confirmation with the number BS-… will arrive in the bot chat. If there is no message within a few minutes, write to @kostinroma."));
       submit.busy = false; mainProgress(false);
-      if (inTg) setMain("Закрыть", function () { tg.close(); });
+      if (inTg) setMain(T("Закрыть", "Close"), function () { tg.close(); });
     }).catch(function () { viaChat(ctx); });
   }
   function oneLine(s) { return String(s || "").replace(/\s+/g, " ").trim(); }
   function chatText(ctx, withList) {
-    var L = ["🛒 Заявка Beef Shisha · код " + ctx.ref,
-      "Имя: " + oneLine(ctx.name), "Телефон: " + oneLine(ctx.phone),
-      "Получение: " + METHODS[ctx.method], "Адрес: " + oneLine(ctx.address),
-      "Когда: " + oneLine(ctx.when), "Оплата: " + PAYMENTS[ctx.pay], "Комментарий: " + oneLine(ctx.comment), "18+: да"];
+    // Подписи полей бот понимает на обоих языках (bot/webapp.py, _CHAT_LABELS).
+    var L = [T("🛒 Заявка Beef Shisha · код ", "🛒 Beef Shisha order · code ") + ctx.ref,
+      T("Имя: ", "Name: ") + oneLine(ctx.name), T("Телефон: ", "Phone: ") + oneLine(ctx.phone),
+      T("Получение: ", "Delivery: ") + METHODS[ctx.method], T("Адрес: ", "Address: ") + oneLine(ctx.address),
+      T("Когда: ", "When: ") + oneLine(ctx.when), T("Оплата: ", "Payment: ") + PAYMENTS[ctx.pay], T("Комментарий: ", "Comment: ") + oneLine(ctx.comment), T("18+: да", "18+: yes")];
     var pieces = 0;
     ctx.items.forEach(function (it) { pieces += it[1]; });
-    L.push("Состав: " + ctx.items.length + " поз., " + pieces + " шт.");
+    L.push(T("Состав: " + ctx.items.length + " поз., " + pieces + " шт.", "Items: " + ctx.items.length + " positions, " + pieces + " pcs"));
     if (withList) ctx.items.forEach(function (it) { var v = S.byVariant[it[0]]; L.push("• " + (v ? itemTitle(v) : it[0]) + " × " + it[1]); });
-    L.push("🔖 BS1 " + ctx.ref + (ctx.sp ? " sp=" + ctx.sp : "") + " " + ctx.items.map(function (it) { return it[0] + "*" + it[1]; }).join(" "));
+    L.push("🔖 BS1 " + ctx.ref + (ctx.sp ? " sp=" + ctx.sp : "") + (isEn() ? " l=en" : "") + " " + ctx.items.map(function (it) { return it[0] + "*" + it[1]; }).join(" "));
     return L.join("\n");
   }
   function viaChat(ctx) {
@@ -509,7 +577,7 @@
     if (text.length > 3900) {
       forgetOrder(ctx.ref); S.cart = ctx.backup; saveCart(); if (ctx.spRaw) save("bs_sp", ctx.spRaw);
       go("#/checkout");
-      return setTimeout(function () { fail("Заявка слишком большая. Сократите комментарий или уберите часть позиций."); }, 200);
+      return setTimeout(function () { fail(T("Заявка слишком большая. Сократите комментарий или уберите часть позиций.", "The order is too large. Shorten the comment or remove some items.")); }, 200);
     }
     var url = "https://t.me/" + BOT + "?text=" + encodeURIComponent(text);
     chatSent(ctx.ref, text, url);
@@ -520,25 +588,25 @@
     catch (e) { try { window.open(url, "_blank"); } catch (e2) {} }
   }
   function chatSent(ref, text, url) {
-    view.innerHTML = '<div class="done"><div class="ok">💬</div><h1>Осталось нажать «Отправить»</h1>' +
-      '<p class="sub">Прямая отправка сейчас недоступна. Мы открыли чат с @' + BOT + ': заявка <b>' + esc(ref) + '</b> уже в поле ввода. Нажмите «Отправить», и бот передаст её менеджеру. В ответ придёт номер заявки BS-…</p>' +
-      '<button class="btn" id="chatAgain" style="width:100%">Открыть чат ещё раз</button>' +
-      '<button class="more" id="chatCopy">Скопировать заявку</button>' +
+    view.innerHTML = '<div class="done"><div class="ok">💬</div><h1>' + T("Осталось нажать «Отправить»", "Just tap “Send”") + '</h1>' +
+      '<p class="sub">' + T("Прямая отправка сейчас недоступна. Мы открыли чат с @" + BOT + ": заявка <b>" + esc(ref) + "</b> уже в поле ввода. Нажмите «Отправить», и бот передаст её менеджеру. В ответ придёт номер заявки BS-…", "Direct sending is unavailable right now. We opened the chat with @" + BOT + ": order <b>" + esc(ref) + "</b> is already in the input field. Tap “Send” and the bot will pass it to the manager. You will get the order number BS-… in reply.") + '</p>' +
+      '<button class="btn" id="chatAgain" style="width:100%">' + T("Открыть чат ещё раз", "Open the chat again") + '</button>' +
+      '<button class="more" id="chatCopy">' + T("Скопировать заявку", "Copy the order") + '</button>' +
       '<textarea class="input" id="chatText" rows="5" readonly>' + esc(text) + '</textarea>' +
-      '<p class="sub">Если в чате вместо поля ввода кнопка START, нажмите её, затем вставьте скопированную заявку и отправьте.</p>' +
-      '<a class="more" href="#/catalog" style="display:block;text-align:center">В каталог</a></div>';
+      '<p class="sub">' + T("Если в чате вместо поля ввода кнопка START, нажмите её, затем вставьте скопированную заявку и отправьте.", "If the chat shows a START button instead of the input field, tap it, then paste the copied order and send it.") + '</p>' +
+      '<a class="more" href="#/catalog" style="display:block;text-align:center">' + T("В каталог", "To catalog") + '</a></div>';
     document.getElementById("chatAgain").onclick = function () { openChat(url); };
-    document.getElementById("chatCopy").onclick = function () { copyText(text, "Заявка скопирована", "chatText"); };
-    if (inTg) setMain("Открыть чат ещё раз", function () { openChat(url); }); else hideMain();
+    document.getElementById("chatCopy").onclick = function () { copyText(text, T("Заявка скопирована", "Order copied"), "chatText"); };
+    if (inTg) setMain(T("Открыть чат ещё раз", "Open the chat again"), function () { openChat(url); }); else hideMain();
     mainProgress(false); submit.busy = false; haptic("ok");
   }
   function viaMenu() { try { return !!(inTg && tg.initDataUnsafe && tg.initDataUnsafe.query_id); } catch (e) { return false; } }
   function done(number) {
     submit.busy = false; mainProgress(false);
-    view.innerHTML = '<div class="done"><div class="ok">✅</div><h1>Заявка ' + esc(number) + ' принята в работу</h1>' +
-      '<p class="sub">Менеджер уже получил её. Он свяжется с вами, подтвердит сумму, время и способ оплаты. Подтверждение пришло и в чат с ботом.</p>' +
-      '<a class="btn" href="#/catalog">Вернуться в каталог</a></div>';
-    if (inTg) setMain("Закрыть", function () { tg.close(); }); else hideMain();
+    view.innerHTML = '<div class="done"><div class="ok">✅</div><h1>' + T("Заявка " + esc(number) + " принята в работу", "Order " + esc(number) + " is being processed") + '</h1>' +
+      '<p class="sub">' + T("Менеджер уже получил её. Он свяжется с вами, подтвердит сумму, время и способ оплаты. Подтверждение пришло и в чат с ботом.", "The manager has already received it and will contact you to confirm the total, time and payment method. A confirmation was also sent to the bot chat.") + '</p>' +
+      '<a class="btn" href="#/catalog">' + T("Вернуться в каталог", "Back to catalog") + '</a></div>';
+    if (inTg) setMain(T("Закрыть", "Close"), function () { tg.close(); }); else hideMain();
   }
 
   // ---------- 18+ ----------
@@ -549,17 +617,17 @@
   function ageScreen(denied) {
     document.getElementById("tabs").innerHTML = "";
     hideMain();
-    view.innerHTML = '<div class="gate"><div class="ok">🔞</div>' +
+    view.innerHTML = '<div class="gate"><div class="langgate">' + '<button type="button" data-lang="ru" class="' + (isEn() ? "" : "on") + '">RU</button><button type="button" data-lang="en" class="' + (isEn() ? "on" : "") + '">EN</button></div><div class="ok">🔞</div>' +
       (denied
-        ? "<h1>Магазин доступен только с 18 лет</h1><p class=\"sub\">Табачная продукция продаётся только совершеннолетним.</p>" +
-          '<button class="more" data-age="yes">Мне есть 18, я ошибся</button>'
-        : "<h1>Вам уже есть 18 лет?</h1><p class=\"sub\">В магазине табачная продукция. Она продаётся только совершеннолетним.</p>" +
-          '<button class="btn" data-age="yes" style="width:100%">Да, мне есть 18</button><button class="more" data-age="no">Нет</button>') +
+        ? "<h1>" + T("Магазин доступен только с 18 лет", "The shop is for adults 18+ only") + "</h1><p class=\"sub\">" + T("Табачная продукция продаётся только совершеннолетним.", "Tobacco products are sold to adults only.") + "</p>" +
+          '<button class="more" data-age="yes">' + T("Мне есть 18, я ошибся", "I am 18+, my mistake") + '</button>'
+        : "<h1>" + T("Вам уже есть 18 лет?", "Are you 18 or older?") + "</h1><p class=\"sub\">" + T("В магазине табачная продукция. Она продаётся только совершеннолетним.", "This shop sells tobacco products. They are sold to adults only.") + "</p>" +
+          '<button class="btn" data-age="yes" style="width:100%">' + T("Да, мне есть 18", "Yes, I am 18+") + '</button><button class="more" data-age="no">' + T("Нет", "No") + '</button>') +
       "</div>";
   }
 
   // ---------- Мои заказы (хранятся у покупателя: в телефоне и в облаке Telegram) ----------
-  function itemTitle(v) { var f = v.flavor; return f.brand.name + (f.brand.lines.length > 1 ? " · " + f.line.name : "") + " · " + f.ru + (v.size ? " · " + v.size : ""); }
+  function itemTitle(v) { var f = v.flavor; return f.brand.title + (f.brand.lines.length > 1 ? " · " + f.line.title : "") + " · " + f.title + (v.size ? " · " + sz(v.size) : ""); }
   function saveOrders() {
     S.orders.sort(function (a, b) { return b.t - a.t; });
     S.orders = S.orders.slice(0, 30);
@@ -579,28 +647,28 @@
     save("bs_orders", S.orders);
   }
   function when(t) {
-    try { return new Date(t).toLocaleString("ru-RU", { timeZone: "Asia/Ho_Chi_Minh", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) + " (Нячанг)"; }
+    try { return new Date(t).toLocaleString(isEn() ? "en-GB" : "ru-RU", { timeZone: "Asia/Ho_Chi_Minh", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) + T(" (Нячанг)", " (Nha Trang)"); }
     catch (e) { return new Date(t).toLocaleString("ru-RU"); }
   }
   function ordersPage() {
-    var html = crumbs([["Главная", "#/"], ["Мои заказы", ""]]) + "<h1>Мои заказы</h1>";
+    var html = crumbs([[T("Главная", "Home"), "#/"], [T("Мои заказы", "My orders"), ""]]) + "<h1>" + T("Мои заказы", "My orders") + "</h1>";
     if (!S.orders.length) {
-      view.innerHTML = html + '<div class="empty">Заявок пока нет.<br><br><a class="btn" href="#/catalog">В каталог</a></div>';
+      view.innerHTML = html + '<div class="empty">' + T("Заявок пока нет.", "No orders yet.") + '<br><br><a class="btn" href="#/catalog">' + T("В каталог", "To catalog") + '</a></div>';
       cartMain(); return;
     }
-    html += '<p class="sub">Номер заявки (BS-…) бот присылает в чат сразу после отправки. Здесь заявка видна по коду из магазина.</p>';
+    html += '<p class="sub">' + T("Номер заявки (BS-…) бот присылает в чат сразу после отправки. Здесь заявка видна по коду из магазина.", "The bot sends the order number (BS-…) to the chat right after sending. Here orders are shown by their shop code.") + '</p>';
     S.orders.forEach(function (o) {
       var pieces = 0;
       var rows = o.i.map(function (it) {
         pieces += it[1];
         var v = S.byVariant[it[0]];
-        return "<li>" + (v ? esc(itemTitle(v)) : "Позиция больше не продаётся") + " × <b>" + it[1] + "</b></li>";
+        return "<li>" + (v ? esc(itemTitle(v)) : T("Позиция больше не продаётся", "This item is no longer sold")) + " × <b>" + it[1] + "</b></li>";
       }).join("");
-      html += '<div class="box order"><div class="sum"><b>Заявка · код ' + esc(o.r) + '</b><span class="status">'+(o.p ? "через чат с ботом" : "отправлена")+'</span></div>' +
+      html += '<div class="box order"><div class="sum"><b>' + T("Заявка · код ", "Order · code ") + esc(o.r) + '</b><span class="status">' + (o.p ? T("через чат с ботом", "via bot chat") : T("отправлена", "sent")) + '</span></div>' +
         '<div class="sub">' + esc(when(o.t)) + " · " + esc(METHODS[o.m] || METHODS.delivery) + " · " + esc(PAYMENTS[o.y] || PAYMENTS.ask) + "</div>" +
         "<ol>" + rows + "</ol>" +
-        '<div class="sum"><span>' + o.i.length + " поз.</span><span>" + pieces + " шт.</span></div>" +
-        '<button class="more" data-repeat="' + esc(o.r) + '">Повторить: положить в корзину</button></div>';
+        '<div class="sum"><span>' + o.i.length + T(" поз.", " items") + "</span><span>" + pieces + T(" шт.", " pcs") + "</span></div>" +
+        '<button class="more" data-repeat="' + esc(o.r) + '">' + T("Повторить: положить в корзину", "Repeat: add to cart") + '</button></div>';
     });
     view.innerHTML = html;
     cartMain();
@@ -611,20 +679,20 @@
     var added = 0;
     o.i.forEach(function (it) { if (S.byVariant[it[0]]) { S.cart[it[0]] = Math.min(99, (S.cart[it[0]] || 0) + it[1]); added++; } });
     saveCart(); haptic("ok");
-    toast(added ? "Добавлено в корзину: " + added + " поз." : "Этих позиций уже нет в каталоге");
+    toast(added ? T("Добавлено в корзину: " + added + " поз.", "Added to cart: " + added + " items") : T("Этих позиций уже нет в каталоге", "These items are no longer in the catalog"));
     if (added) go("#/cart");
   }
 
   // ---------- Контакты ----------
   function infoPage() {
     var shop = S.data.shop;
-    var html = crumbs([["Главная", "#/"], ["Контакты", ""]]) + "<h1>Контакты</h1>" +
+    var html = crumbs([[T("Главная", "Home"), "#/"], [T("Контакты", "Contacts"), ""]]) + "<h1>" + T("Контакты", "Contacts") + "</h1>" +
       '<div class="box"><div class="sum"><span>Telegram</span><a href="https://t.me/kostinroma" data-tg="https://t.me/kostinroma"><b>@kostinroma</b></a></div></div>' +
-      '<button class="btn" data-tg="https://t.me/kostinroma" style="width:100%">✈️ Написать @kostinroma</button>' +
-      '<div class="box"><b>Доставка</b><p class="sub">Курьером по городу ' + esc(shop.city) + ". Время и стоимость доставки менеджер подтвердит после заявки. Возможен самовывоз.</p>" +
-      "<b>Оплата</b><p class=\"sub\">Наличными при получении или переводом. В приложении деньги не списываются: способ оплаты менеджер подтвердит вместе с заявкой.</p>" +
-      "<b>Как оформить</b><p class=\"sub\">Соберите корзину и отправьте заявку из магазина, открытого кнопкой «🛍 Магазин» в чате с ботом @" + esc(shop.bot) + ".</p></div>" +
-      '<p class="note">Табачная продукция только для лиц старше 18 лет. Фото и описания взяты с официальных сайтов производителей.</p>';
+      '<button class="btn" data-tg="https://t.me/kostinroma" style="width:100%">✈️ ' + T("Написать @kostinroma", "Message @kostinroma") + '</button>' +
+      '<div class="box"><b>' + T("Доставка", "Delivery") + '</b><p class="sub">' + T("Курьером по городу " + esc(city()) + ". Время и стоимость доставки менеджер подтвердит после заявки. Возможен самовывоз.", "By courier in " + esc(city()) + ". The manager will confirm delivery time and cost after your order. Pickup is possible.") + "</p>" +
+      "<b>" + T("Оплата", "Payment") + "</b><p class=\"sub\">" + T("Наличными при получении или переводом. В приложении деньги не списываются: способ оплаты менеджер подтвердит вместе с заявкой.", "Cash on delivery or bank transfer. Nothing is charged in the app: the manager will confirm the payment method with your order.") + "</p>" +
+      "<b>" + T("Как оформить", "How to order") + "</b><p class=\"sub\">" + T("Соберите корзину и отправьте заявку из магазина, открытого кнопкой «🛍 Магазин» в чате с ботом @" + esc(shop.bot) + ".", "Build your cart and send the order from the shop opened with the “🛍 Shop” button in the chat with @" + esc(shop.bot) + ".") + "</p></div>" +
+      '<p class="note">' + T("Табачная продукция только для лиц старше 18 лет. Фото и описания взяты с официальных сайтов производителей.", "Tobacco products are for adults 18+ only. Photos and descriptions come from the manufacturers' official websites.") + '</p>';
     view.innerHTML = html;
     cartMain();
   }
@@ -653,12 +721,12 @@
   function pagesLink(code) { return location.origin + location.pathname + "#cart=" + code; }
   function shareSheet() {
     var code = cartCode();
-    if (!code) { toast("Не получилось собрать ссылку"); return; }
+    if (!code) { toast(T("Не получилось собрать ссылку", "Could not build the link")); return; }
     var fits = ("c_" + code).length <= 64;
     var fallback = fits ? botLink(code) : pagesLink(code);
     var items = cartLines().filter(function (l) { return l.v; }).map(function (l) { return [l.id, Math.min(99, l.n)]; });
     var sheet = document.getElementById("sheet");
-    sheet.innerHTML = '<div class="panel"><h3>Поделиться корзиной</h3><p class="sub">Готовим страницу вашей корзины…</p></div>';
+    sheet.innerHTML = '<div class="panel"><h3>' + T("Поделиться корзиной", "Share cart") + '</h3><p class="sub">' + T("Готовим страницу вашей корзины…", "Preparing your cart page…") + '</p></div>';
     sheet.hidden = false;
     sheet.onclick = function (e) { if (e.target === sheet) sheet.hidden = true; };
     // Страница корзины делается ботом (релей, тип share). Не получилось: обычная ссылка на бота.
@@ -673,14 +741,14 @@
   }
   function renderShare(link, page, fits) {
     var sheet = document.getElementById("sheet");
-    var text = "Моя корзина в Beef Shisha: " + cartCount() + " шт. Откройте ссылку: " + (page ? "там фото и кнопка «Заказать»." : "корзина подставится в магазин.");
-    sheet.innerHTML = '<div class="panel"><h3>Поделиться корзиной</h3><p class="sub">' +
-      (page ? "Это страница вашей корзины с фото. Получатель нажмёт кнопку и сразу попадёт в магазин с этой корзиной. Страница удалится сама после доставки или отмены заказа."
-        : fits ? "Ссылка откроет бота @" + BOT + ", а магазин сразу покажет эту корзину."
-        : "Корзина большая для ссылки на бота (до 20 позиций): ссылка откроет её на сайте магазина, оттуда можно перейти в бота.") +
+    var text = T("Моя корзина в Beef Shisha: " + cartCount() + " шт. Откройте ссылку: " + (page ? "там фото и кнопка «Заказать»." : "корзина подставится в магазин."), "My Beef Shisha cart: " + cartCount() + " pcs. Open the link: " + (page ? "it has photos and an “Order” button." : "the cart will load in the shop."));
+    sheet.innerHTML = '<div class="panel"><h3>' + T("Поделиться корзиной", "Share cart") + '</h3><p class="sub">' +
+      (page ? T("Это страница вашей корзины с фото. Получатель нажмёт кнопку и сразу попадёт в магазин с этой корзиной. Страница удалится сама после доставки или отмены заказа.", "This is your cart page with photos. The recipient taps the button and opens the shop with this cart. The page deletes itself after the order is delivered or cancelled.")
+        : fits ? T("Ссылка откроет бота @" + BOT + ", а магазин сразу покажет эту корзину.", "The link opens @" + BOT + " and the shop shows this cart right away.")
+        : T("Корзина большая для ссылки на бота (до 20 позиций): ссылка откроет её на сайте магазина, оттуда можно перейти в бота.", "The cart is too big for a bot link (up to 20 items): the link opens it on the shop website, and from there you can go to the bot.")) +
       '</p><input class="input" id="shareLink" readonly value="' + esc(link) + '">' +
-      '<button class="btn" id="shareTg" style="width:100%;margin-top:10px">Отправить в Telegram</button>' +
-      '<button class="more" id="shareCopy">Скопировать ссылку</button></div>';
+      '<button class="btn" id="shareTg" style="width:100%;margin-top:10px">' + T("Отправить в Telegram", "Send in Telegram") + '</button>' +
+      '<button class="more" id="shareCopy">' + T("Скопировать ссылку", "Copy link") + '</button></div>';
     sheet.hidden = false;
     sheet.onclick = function (e) {
       if (e.target === sheet) { sheet.hidden = true; return; }
@@ -691,11 +759,11 @@
     };
   }
   function copyText(t, okMsg, elId) {
-    function ok() { toast(okMsg || "Ссылка скопирована"); haptic("ok"); }
+    function ok() { toast(okMsg || T("Ссылка скопирована", "Link copied")); haptic("ok"); }
     function manual() {
       var el = document.getElementById(elId || "shareLink");
       if (el) { el.focus(); el.select(); try { if (document.execCommand("copy")) return ok(); } catch (e) {} }
-      toast("Выделите текст и скопируйте");
+      toast(T("Выделите текст и скопируйте", "Select the text and copy it"));
     }
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(ok, manual); else manual();
   }
@@ -711,17 +779,17 @@
     if (!fromHash && seen.indexOf(code) !== -1) return; // ссылка уже открывалась: кнопка внизу хранит её до следующего /start
     seen.push(code); save("bs_imported", seen.slice(-30));
     var items = decodeCart(code);
-    if (!items) { toast("Ссылка на корзину устарела"); return; }
+    if (!items) { toast(T("Ссылка на корзину устарела", "This cart link has expired")); return; }
     S.pendingCart = items;
   }
   function applyShared(items) {
     var ids = Object.keys(items), pieces = 0;
     ids.forEach(function (id) { pieces += items[id]; });
-    if (!cartCount()) { S.cart = items; saveCart(); toast("Корзина из ссылки загружена"); go("#/cart"); return; }
+    if (!cartCount()) { S.cart = items; saveCart(); toast(T("Корзина из ссылки загружена", "Cart loaded from the link")); go("#/cart"); return; }
     var sheet = document.getElementById("sheet");
-    sheet.innerHTML = '<div class="panel"><h3>Корзина по ссылке</h3><p class="sub">' + ids.length + " поз., " + pieces + " шт. В вашей корзине уже " + cartCount() + " шт.</p>" +
-      '<button class="btn" data-sc="replace" style="width:100%">Заменить мою корзину</button>' +
-      '<button class="more" data-sc="merge">Добавить к моей</button><button class="more" data-sc="keep">Оставить мою</button></div>';
+    sheet.innerHTML = '<div class="panel"><h3>' + T("Корзина по ссылке", "Cart from a link") + '</h3><p class="sub">' + T(ids.length + " поз., " + pieces + " шт. В вашей корзине уже " + cartCount() + " шт.", ids.length + " items, " + pieces + " pcs. Your cart already has " + cartCount() + " pcs.") + "</p>" +
+      '<button class="btn" data-sc="replace" style="width:100%">' + T("Заменить мою корзину", "Replace my cart") + '</button>' +
+      '<button class="more" data-sc="merge">' + T("Добавить к моей", "Add to mine") + '</button><button class="more" data-sc="keep">' + T("Оставить мою", "Keep mine") + '</button></div>';
     sheet.hidden = false;
     sheet.onclick = function (e) {
       var b = e.target.closest("[data-sc]");
@@ -729,7 +797,7 @@
       var how = b ? b.dataset.sc : "keep";
       if (how === "replace") S.cart = items;
       if (how === "merge") ids.forEach(function (id) { S.cart[id] = Math.min(99, (S.cart[id] || 0) + items[id]); });
-      if (how !== "keep") { saveCart(); toast("Корзина обновлена"); }
+      if (how !== "keep") { saveCart(); toast(T("Корзина обновлена", "Cart updated")); }
       sheet.hidden = true;
       go("#/cart");
     };
@@ -737,11 +805,12 @@
 
   // ---------- События ----------
   document.addEventListener("click", function (e) {
-    var t = e.target.closest("[data-add],[data-fav],[data-inc],[data-dec],[data-del],[data-link],[data-tg],[data-age],[data-repeat]");
+    var t = e.target.closest("[data-add],[data-fav],[data-inc],[data-dec],[data-del],[data-link],[data-tg],[data-age],[data-repeat],[data-lang]");
     if (!t) return;
     e.preventDefault();
-    if (t.dataset.add) { var id = t.dataset.add; S.cart[id] = Math.min(99, (S.cart[id] || 0) + 1); saveCart(); haptic("ok"); toast("Добавлено в корзину"); t.textContent = "✓ В корзине"; t.classList.add("in"); cartMain(); }
-    else if (t.dataset.fav) { var fid = t.dataset.fav, i = S.fav.indexOf(fid); if (i === -1) { S.fav.unshift(fid); toast("Добавлено в избранное"); } else { S.fav.splice(i, 1); toast("Убрано из избранного"); } save("bs_fav", S.fav); badges(); haptic("light"); t.textContent = i === -1 ? "♥" : "♡"; }
+    if (t.dataset.lang) { setLang(t.dataset.lang); return; }
+    if (t.dataset.add) { var id = t.dataset.add; S.cart[id] = Math.min(99, (S.cart[id] || 0) + 1); saveCart(); haptic("ok"); toast(T("Добавлено в корзину", "Added to cart")); t.textContent = T("✓ В корзине", "✓ In cart"); t.classList.add("in"); cartMain(); }
+    else if (t.dataset.fav) { var fid = t.dataset.fav, i = S.fav.indexOf(fid); if (i === -1) { S.fav.unshift(fid); toast(T("Добавлено в избранное", "Added to favorites")); } else { S.fav.splice(i, 1); toast(T("Убрано из избранного", "Removed from favorites")); } save("bs_fav", S.fav); badges(); haptic("light"); t.textContent = i === -1 ? "♥" : "♡"; }
     else if (t.dataset.inc) { S.cart[t.dataset.inc] = Math.min(99, S.cart[t.dataset.inc] + 1); saveCart(); haptic("light"); cart(); }
     else if (t.dataset.dec) { var k = t.dataset.dec; if (S.cart[k] > 1) S.cart[k]--; else delete S.cart[k]; saveCart(); haptic("light"); cart(); }
     else if (t.dataset.del) { delete S.cart[t.dataset.del]; saveCart(); cart(); }
@@ -798,14 +867,19 @@
       });
     } catch (e) { if (!fin) { fin = true; clearTimeout(t); done(); } }
   }
+  staticTexts();
+  if (isEn()) loadEn();
   fetch("data/catalog.json").then(function (r) { return r.json(); }).then(function (data) {
     return new Promise(function (resolve) { pullCloud(function () { resolve(data); }); });
   }).then(function (data) {
+    return (isEn() ? loadEn() : Promise.resolve()).then(function () { return data; });
+  }).then(function (data) {
     index(data);
+    localize();
     Object.keys(S.cart).forEach(function (id) { if (!S.byVariant[id]) delete S.cart[id]; });
     S.fav = S.fav.filter(function (id) { return S.byFlavor[id]; });
     incomingCart();
     badges();
     render();
-  }).catch(function () { view.innerHTML = '<div class="empty">Не удалось загрузить каталог. Закройте и откройте магазин ещё раз.</div>'; });
+  }).catch(function () { view.innerHTML = '<div class="empty">' + T("Не удалось загрузить каталог. Закройте и откройте магазин ещё раз.", "Could not load the catalog. Close the shop and open it again.") + '</div>'; });
 })();

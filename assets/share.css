@@ -17,3 +17,5 @@
 .sharepage .btn.big{display:block;width:100%;margin-top:14px;padding:15px;font-size:16px}
 .sharepage .note{color:var(--hint);font-size:12px;margin-top:16px}
 .sharepage .note a{color:var(--link)}
+.sharepage .top{justify-content:space-between}
+html[lang="en"] .sharepage .ru,html:not([lang="en"]) .sharepage .en{display:none}
