@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Корзина · Beef Shisha</title>
+<meta property="og:type" content="website">
+<meta property="og:title" content="Beef Shisha: корзина 3 поз., 3 шт. · cart 3 items, 3 pcs">
+<meta property="og:description" content="3 поз., 3 шт. Откройте корзину в магазине и оформите заявку. · 3 items, 3 pcs. Open the cart in the shop and place an order.">
+<meta property="og:image" content="https://kostinroman230885-cmd.github.io/beef-shisha-shop/img/0b95a49ce75be5db-l.webp">
+<link rel="stylesheet" href="../../assets/app.css?v=7">
+<link rel="stylesheet" href="../../assets/share.css?v=7">
+</head>
+<body class="sharepage">
+<header class="top" data-title-ru="Корзина · Beef Shisha" data-title-en="Cart · Beef Shisha"><a class="logo" href="../../">BEEF<span>SHISHA</span></a>
+<div class="lang" role="group" aria-label="Language"><button type="button" data-lang="ru">RU</button><button type="button" data-lang="en">EN</button></div></header>
+<main class="share">
+<section class="hero">
+<h1><span class="ru">Корзина для вас</span><span class="en">A cart for you</span></h1>
+<p><span class="ru">3 поз., 3 шт. Нажмите кнопку: бот откроет магазин с этой корзиной, останется оформить заявку.</span><span class="en">3 items, 3 pcs. Tap the button: the bot opens the shop with this cart, then just place the order.</span></p>
+<a class="btn" href="https://t.me/beefshisha_bot?start=p_d43482b7e1">🛍 <span class="ru">Открыть в Telegram</span><span class="en">Open in Telegram</span></a>
+</section>
+<h2><span class="ru">Что в корзине</span><span class="en">What&#x27;s in the cart</span></h2>
+<div class="items">
+<article class="it"><img loading="lazy" src="../../img/0b95a49ce75be5db-s.webp" alt="Mango-Apricot"><div class="tx"><b><span class="ru">Манго-абрикос</span><span class="en">Mango-Apricot</span></b><span><span class="ru">JENT · Сигарная · 25 г</span><span class="en">JENT · Cigar line · 25 g</span></span><span class="pr"><span class="ru">Цена по запросу</span><span class="en">Price on request</span></span></div><em>× 1</em></article>
+<article class="it"><img loading="lazy" src="../../img/83f1c5db21786ac5-s.webp" alt="Juicy Peach"><div class="tx"><b><span class="ru">Сочный персик</span><span class="en">Juicy Peach</span></b><span><span class="ru">Sebero · Классик · 25 г</span><span class="en">Sebero · Classic · 25 g</span></span><span class="pr"><span class="ru">Цена по запросу</span><span class="en">Price on request</span></span></div><em>× 1</em></article>
+<article class="it"><div class="ph"><b>TR</b></div><div class="tx"><b><span class="ru">Taste Вкус (Ром кокос ваниль, винтергрин, кола) Limited</span><span class="en">Taste (Rum coconut vanilla, wintergreen, cola) Limited</span></b><span><span class="ru">Trofimoff&#x27;s · Limited · 125 г</span><span class="en">Trofimoff&#x27;s · Limited · 125 g</span></span><span class="pr"><span class="ru">Цена по запросу</span><span class="en">Price on request</span></span></div><em>× 1</em></article>
+</div>
+<div class="box total"><div class="sum"><span><span class="ru">Позиций</span><span class="en">Items</span></span><b>3</b></div>
+<div class="sum"><span><span class="ru">Штук</span><span class="en">Pieces</span></span><b>3</b></div>
+<div class="sum"><span><span class="ru">Сумма</span><span class="en">Total</span></span><b><span class="ru">уточнит менеджер</span><span class="en">confirmed by the manager</span></b></div></div>
+<a class="btn big" href="https://t.me/beefshisha_bot?start=p_d43482b7e1"><span class="ru">Заказать эту корзину</span><span class="en">Order this cart</span></a>
+<p class="note"><span class="ru">Заявка оформляется в Telegram: менеджер подтвердит сумму, время и способ оплаты. Доставка по Нячангу. Табачная продукция продаётся только с 18 лет. Фото и описания с официальных сайтов брендов.</span><span class="en">Orders are placed in Telegram: the manager confirms the total, time and payment method. Delivery in Nha Trang. Tobacco products are sold to adults 18+ only. Photos and descriptions come from the brands&#x27; official websites.</span>
+<span class="ru">Связь:</span><span class="en">Contact:</span> Telegram <a href="https://t.me/kostinroma">@kostinroma</a>.</p>
+</main>
+<script>
+(function () {
+  // Язык страницы: ?lang=, выбор в localStorage (bs_lang, общий с магазином), язык Telegram/браузера, иначе ru.
+  var CIS = /^(ru|uk|be|kk)/i, lang = "ru";
+  try {
+    var q = new URLSearchParams(location.search).get("lang"), st = JSON.parse(localStorage.getItem("bs_lang") || "null");
+    var tgl = window.Telegram && Telegram.WebApp && Telegram.WebApp.initDataUnsafe && Telegram.WebApp.initDataUnsafe.user && Telegram.WebApp.initDataUnsafe.user.language_code;
+    var nav = tgl || navigator.language || "";
+    lang = q === "en" || q === "ru" ? q : st === "en" || st === "ru" ? st : (nav && !CIS.test(nav) ? "en" : "ru");
+  } catch (e) {}
+  function draw() {
+    document.documentElement.lang = lang;
+    var t = document.querySelector("[data-title-" + lang + "]");
+    if (t) document.title = t.getAttribute("data-title-" + lang);
+    var b = document.querySelectorAll("[data-lang]");
+    for (var i = 0; i < b.length; i++) b[i].className = b[i].getAttribute("data-lang") === lang ? "on" : "";
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("[data-lang]");
+    if (!b) return;
+    lang = b.getAttribute("data-lang");
+    try { localStorage.setItem("bs_lang", JSON.stringify(lang)); } catch (err) {}
+    draw();
+  });
+  draw();
+})();
+</script>
+</body>
+</html>
