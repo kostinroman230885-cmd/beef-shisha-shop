@@ -128,3 +128,17 @@ p.f{margin:14px 0 6px;font-size:13px;color:var(--hint)}
 .lang button.on,.langgate button.on{background:var(--accent);color:#fff}
 .langgate{width:max-content;margin:0 auto 14px}
 .top .lang{margin-left:2px}
+.btn.ghost{background:transparent;color:inherit;border:1px solid currentColor;margin-left:6px}
+.witem{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px;margin:8px 0}
+.whead{display:flex;gap:10px;align-items:center}
+.whead .info{display:flex;flex-direction:column;gap:2px}
+.whead .info span{color:var(--hint);font-size:13px}
+.wpacks{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.wpack{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:6px 8px;border-radius:10px;background:var(--bg2)}
+.wpack.in{outline:1px solid var(--accent)}
+.wsize{font-weight:700;min-width:70px}
+.wsize small{font-weight:400;color:var(--hint)}
+.wpack .add{border:0;border-radius:10px;padding:8px 12px;background:var(--accent);color:#fff;font-weight:700;cursor:pointer}
+#wq{margin:6px 0 4px}
+.fedotov{color:var(--hint)}
+.sheet .chips.notes{max-height:180px;overflow:auto}

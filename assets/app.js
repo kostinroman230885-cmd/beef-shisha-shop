@@ -164,6 +164,7 @@
     document.getElementById("sheet").hidden = true;
     tabs(p, r.q);
     if (!p.length) home();
+    else if (p[0] === "wholesale") wholesale(r.q);
     else if (p[0] === "catalog") listing(r.q);
     else if (p[0] === "brand") listing(new URLSearchParams("brand=" + p[1]));
     else if (p[0] === "line") listing(new URLSearchParams("line=" + p[1]));
@@ -181,7 +182,8 @@
   function tabs(p, q) {
     var cur = p[0] === "brand" ? p[1] : (p[0] === "line" && S.lines[p[1]] ? S.lines[p[1]].brand.id : (p[0] === "catalog" ? (q.get("brand") || "all") : ""));
     var html = '<a class="tab' + (!p.length ? " on" : "") + '" href="#/">' + T("Главная", "Home") + '</a>' +
-      '<a class="tab' + (cur === "all" ? " on" : "") + '" href="#/catalog">' + T("Весь каталог", "Full catalog") + '</a>';
+      '<a class="tab' + (cur === "all" ? " on" : "") + '" href="#/catalog">' + T("Весь каталог", "Full catalog") + '</a>' +
+      '<a class="tab' + (p[0] === "wholesale" ? " on" : "") + '" href="#/wholesale">' + T("Оптовый заказ", "Wholesale order") + '</a>';
     S.data.brands.forEach(function (b) { html += '<a class="tab' + (cur === b.id ? " on" : "") + '" href="#/brand/' + b.id + '">' + esc(b.title) + "</a>"; });
     html += '<a class="tab' + (p[0] === "orders" ? " on" : "") + '" href="#/orders">' + T("Мои заказы", "My orders") + '</a>' +
       '<a class="tab' + (p[0] === "info" ? " on" : "") + '" href="#/info">' + T("Контакты", "Contacts") + '</a>';
@@ -227,7 +229,8 @@
   function home() {
     var html = '<section class="hero"><h1>' + T("Табак и кальяны с доставкой", "Hookah tobacco and hookahs, delivered") + '</h1>' +
       "<p>" + esc(city()) + T(". Соберите корзину, менеджер подтвердит сумму и время доставки.", ". Build your cart and the manager will confirm the total and delivery time.") + "</p>" +
-      '<a class="btn" href="#/catalog">' + T("Смотреть каталог", "Browse catalog") + '</a></section>';
+      '<a class="btn" href="#/catalog">' + T("Смотреть каталог", "Browse catalog") + '</a> ' +
+      '<a class="btn ghost" href="#/wholesale">' + T("Оптовый заказ", "Wholesale order") + '</a></section>';
     html += "<h2>" + T("Бренды", "Brands") + "</h2><div class=\"grid\">";
     S.data.brands.forEach(function (b) {
       var cover = null;
@@ -254,21 +257,129 @@
     cartMain();
   }
 
+
+  // ---------- Оптовая форма: поиск вкуса и выбор фасовки ----------
+  // Фасовки по приоритету: 100 г, 80 г, 200 г, затем остальные в исходном порядке.
+  var PACK_PRIORITY = [100, 80, 200];
+  function packRank(v) { var g = grams(v.size); var i = PACK_PRIORITY.indexOf(g); return i === -1 ? PACK_PRIORITY.length : i; }
+  function orderedPacks(f) {
+    return f.variants.map(function (v, i) { return { v: v, i: i }; }).sort(function (a, b) {
+      return packRank(a.v) - packRank(b.v) || a.i - b.i;
+    }).map(function (x) { return x.v; });
+  }
+  function wholesaleFind(text) {
+    var words = norm(text).split(" ").filter(Boolean);
+    if (!words.length) return [];
+    return S.flavors.filter(function (f) {
+      if (f.brand.id === "hookahs" || f.brand.id === "bowls") return false;
+      var hay = norm(f.name) + " " + norm(f.title) + " " + (f.hayEn || "");
+      return words.every(function (w) { return hay.indexOf(w) !== -1; });
+    });
+  }
+  function wholesaleRows(text) {
+    if (!norm(text)) return '<div class="note">' + T("Начните вводить название вкуса, например «мята» или «клубника».", "Start typing a flavor name, for example “mint” or “strawberry”.") + '</div>';
+    var list = wholesaleFind(text);
+    if (!list.length) return '<div class="empty">' + T("Ничего не нашлось. Попробуйте часть слова.", "Nothing found. Try part of the word.") + '</div>';
+    var html = '<div class="count" style="margin:6px 0">' + T("Найдено: ", "Found: ") + list.length + " " + plural(list.length) + '</div>';
+    list.forEach(function (f) {
+      html += '<div class="witem"><div class="whead">' + (f.cover ? '<img class="thumb" loading="lazy" src="' + f.cover.s + '" alt="">' : '') +
+        '<a class="info" href="#/p/' + f.id + '"><b>' + esc(f.title) + '</b><span>' + esc(lineLabel(f)) + (f.str ? ' · ' + esc(f.str) : '') + '</span></a></div><div class="wpacks">';
+      orderedPacks(f).forEach(function (v) {
+        var inCart = S.cart[v.id] || 0;
+        var label = v.size ? sz(v.size) : T("без фасовки", "no size");
+        html += '<div class="wpack' + (inCart ? ' in' : '') + '"><span class="wsize">' + esc(label) + (inCart ? ' <small>' + T("в корзине: ", "in cart: ") + inCart + '</small>' : '') + '</span>' +
+          (v.inStock
+            ? '<span class="stepper"><button type="button" data-wq="-1">−</button><span class="wqn">1</span><button type="button" data-wq="1">+</button></span>' +
+              '<button type="button" class="add" data-wadd="' + esc(v.id) + '">' + T("В корзину", "Add") + '</button>'
+            : '<span class="sub" style="margin:0">' + T("Нет в наличии", "Out of stock") + '</span>') +
+          '</div>';
+      });
+      html += '</div></div>';
+    });
+    return html;
+  }
+  function wholesale(q) {
+    var text = q.get("q") || S.wq || "";
+    S.wq = text;
+    var html = crumbs([[T("Главная", "Home"), "#/"], [T("Оптовый заказ", "Wholesale order"), ""]]) + "<h1>" + T("Оптовый заказ", "Wholesale order") + "</h1>" +
+      '<p class="sub">' + T("Введите вкус, выберите фасовку и количество. Всё попадает в общую корзину, заявка оформляется как обычно.", "Type a flavor, choose the size and quantity. Everything goes to the same cart, and the order is placed as usual.") + '</p>' +
+      '<input class="input" id="wq" type="search" autocomplete="off" enterkeyhint="search" placeholder="' + T("Вкус, например: мята", "Flavor, for example: mint") + '" value="' + esc(text) + '">' +
+      '<div id="wresults">' + wholesaleRows(text) + '</div>' +
+      '<div style="height:10px"></div><a class="more" href="#/cart">🛒 ' + T("Перейти в корзину", "Go to cart") + ' <b id="wcart">' + (cartCount() || "") + '</b></a>';
+    view.innerHTML = html;
+    var input = document.getElementById("wq");
+    input.addEventListener("input", function () {
+      S.wq = input.value;
+      document.getElementById("wresults").innerHTML = wholesaleRows(S.wq);
+    });
+    document.getElementById("wresults").addEventListener("click", function (e) {
+      var qb = e.target.closest("[data-wq]");
+      if (qb) {
+        var span = qb.parentNode.querySelector(".wqn");
+        var n = (+span.textContent || 1) + (+qb.dataset.wq);
+        span.textContent = Math.min(99, Math.max(1, n));
+        return;
+      }
+      var ab = e.target.closest("[data-wadd]");
+      if (!ab) return;
+      var id = ab.dataset.wadd;
+      if (!S.byVariant[id]) return;
+      var qty = +ab.parentNode.querySelector(".wqn").textContent || 1;
+      S.cart[id] = Math.min(99, (S.cart[id] || 0) + qty);
+      saveCart(); haptic("ok"); toast(T("Добавлено в корзину: ", "Added to cart: ") + qty);
+      document.getElementById("wresults").innerHTML = wholesaleRows(S.wq);
+      var wc = document.getElementById("wcart"); if (wc) wc.textContent = cartCount() || "";
+      cartMain();
+    });
+    cartMain();
+  }
+
   // ---------- Каталог с фильтрами ----------
+  // Несколько значений одного фильтра через «|» (в значениях «|» не бывает). Одиночное старое значение тоже читается.
+  function multi(q, key) { var raw = q.get(key) || ""; return raw ? raw.split("|").filter(Boolean) : []; }
+  function noteKey(n) { return norm(n); }
+  function flavorNotes(f) { return (f.notes || []).map(noteKey); }
+  function noteLabel(key) {
+    if (!isEn()) return key;
+    for (var i = 0; i < S.flavors.length; i++) {
+      var f = S.flavors[i];
+      if (!f.notes || !f.notesEn) continue;
+      for (var j = 0; j < f.notes.length; j++) if (noteKey(f.notes[j]) === key) return f.notesEn[j] || key;
+    }
+    return key;
+  }
+  function fedotovText(l) {
+    if (!l || !l.fedotov) return "";
+    var band = l.fedotov.band === "ниже среднего" ? T("ниже среднего", "below average")
+      : l.fedotov.band === "выше среднего" ? T("выше среднего", "above average")
+      : l.fedotov.band === "крепкий" ? T("крепкий", "strong")
+      : l.fedotov.band === "средний" ? T("средний", "medium") : l.fedotov.band;
+    return "Fedotov Index: " + l.fedotov.score + "/100 · " + band;
+  }
+  function lineNoteText(l) {
+    if (!l || !l.strengthNote) return "";
+    return T("Крепость линейки по данным производителя: ", "Line strength according to the manufacturer: ") + (l.strengthNote === "около средней" ? T("около средней", "around medium") : l.strengthNote);
+  }
+
   function listing(q) {
     var brand = S.brands[q.get("brand") || ""] || null;
-    var line = S.lines[q.get("line") || ""] || null;
+    var lineIds = multi(q, "line").filter(function (id) { return S.lines[id]; });
+    var line = lineIds.length === 1 ? S.lines[lineIds[0]] : null;
     if (line) brand = line.brand;
-    var size = q.get("size") || "";
-    var level = q.get("level") || "";
+    var sizes = multi(q, "size");
+    var levels = multi(q, "level").filter(function (k) { return LEVELS[k]; });
+    var brands = multi(q, "brands").filter(function (id) { return S.brands[id]; });
+    var notes = multi(q, "note");
     var sort = q.get("sort") || "";
     var text = q.get("q") || "";
     var favOnly = q.get("fav") === "1";
     var list = S.flavors.filter(function (f) {
       if (brand && f.brand !== brand) return false;
-      if (line && f.line !== line) return false;
-      if (level && f.level !== level) return false;
-      if (size && f.sizes.indexOf(size) === -1) return false;
+      if (!brand && brands.length && brands.indexOf(f.brand.id) === -1) return false;
+      if (lineIds.length && lineIds.indexOf(f.line.id) === -1) return false;
+      if (levels.length && levels.indexOf(f.level) === -1) return false;
+      if (sizes.length && !sizes.some(function (sz0) { return f.sizes.indexOf(sz0) !== -1; })) return false;
+      if (notes.length) { var fn = flavorNotes(f); if (!notes.some(function (n) { return fn.indexOf(n) !== -1; })) return false; }
       if (favOnly && !isFav(f)) return false;
       return true;
     });
@@ -278,19 +389,22 @@
     }
     if (sort === "az") list = list.slice().sort(function (a, b) { return a.title.localeCompare(b.title, LANG); });
     if (sort === "photo") list = list.slice().sort(function (a, b) { return (b.cover ? 1 : 0) - (a.cover ? 1 : 0); });
-    var title = favOnly ? T("Избранное", "Favorites") : text ? T("Поиск: «" + text + "»", "Search: “" + text + "”") : line ? line.title : brand ? brand.title : level ? T(LEVELS[level][0] + " крепость", LEVELS[level][0] + " strength") : T("Весь каталог", "Full catalog");
+    var title = favOnly ? T("Избранное", "Favorites") : text ? T("Поиск: «" + text + "»", "Search: “" + text + "”") : line ? line.title : brand ? brand.title : levels.length === 1 ? T(LEVELS[levels[0]][0] + " крепость", LEVELS[levels[0]][0] + " strength") : T("Весь каталог", "Full catalog");
     var cr = [[T("Главная", "Home"), "#/"]];
     if (brand) cr.push([brand.title, "#/brand/" + brand.id]);
     if (line && brand.lines.length > 1) cr.push([line.title, ""]);
     if (!brand) cr.push([title, ""]);
     var html = crumbs(cr) + "<h1>" + esc(title) + "</h1>";
     if (line && line.str) html += '<div class="sub">' + T("Крепость линейки: ", "Line strength: ") + esc(line.str) + "</div>";
+    if (line && line.strengthNote) html += '<div class="sub">' + esc(lineNoteText(line)) + "</div>";
+    if (line && line.fedotov) html += '<div class="sub fedotov">' + esc(fedotovText(line)) + "</div>";
     if (brand && brand.lines.length > 1) {
       html += '<div class="chips" style="margin:8px 0">' +
-        '<a class="chip' + (!line ? " on" : "") + '" href="#/brand/' + brand.id + '">' + T("Все линейки", "All lines") + '</a>' +
-        brand.lines.map(function (l) { return '<a class="chip' + (line === l ? " on" : "") + '" href="#/line/' + l.id + '">' + esc(l.title) + " · " + l.flavors.length + "</a>"; }).join("") + "</div>";
+        '<a class="chip' + (!lineIds.length ? " on" : "") + '" href="#/brand/' + brand.id + '">' + T("Все линейки", "All lines") + '</a>' +
+        brand.lines.map(function (l) { return '<a class="chip' + (lineIds.indexOf(l.id) !== -1 ? " on" : "") + '" href="#/line/' + l.id + '">' + esc(l.title) + " · " + l.flavors.length + "</a>"; }).join("") + "</div>";
     }
-    var active = (size ? 1 : 0) + (level ? 1 : 0) + (sort ? 1 : 0);
+    var active = (sizes.length ? 1 : 0) + (levels.length ? 1 : 0) + (sort ? 1 : 0) + (!brand && brands.length ? 1 : 0) + (lineIds.length && !line ? 1 : 0) + (notes.length ? 1 : 0);
+    if (lineIds.length > 1) active = (sizes.length ? 1 : 0) + (levels.length ? 1 : 0) + (sort ? 1 : 0) + (!brand && brands.length ? 1 : 0) + 1 + (notes.length ? 1 : 0);
     html += '<div class="toolbar"><button class="chip" id="filters">⚙︎ ' + T("Фильтры", "Filters") + (active ? " · " + active : "") + "</button>" +
       '<span class="count">' + list.length + " " + plural(list.length) + "</span></div>";
     if (!list.length) {
@@ -302,25 +416,55 @@
     view.innerHTML = html;
     var moreBtn = document.getElementById("more");
     if (moreBtn) moreBtn.onclick = function () { S.shown += PAGE; var y = window.scrollY; listing(q); window.scrollTo(0, y); };
-    document.getElementById("filters").onclick = function () { filterSheet(q, brand, line); };
+    document.getElementById("filters").onclick = function () { filterSheet(q, brand, lineIds); };
     cartMain();
   }
   function plural(n) { if (isEn()) return n === 1 ? "item" : "items"; var t = n % 100, l = n % 10; if (t > 10 && t < 15) return "позиций"; if (l === 1) return "позиция"; if (l > 1 && l < 5) return "позиции"; return "позиций"; }
 
-  function filterSheet(q, brand, line) {
+  function filterSheet(q, brand, lineIds) {
     var sheet = document.getElementById("sheet");
-    var pool = S.flavors.filter(function (f) { return (!brand || f.brand === brand) && (!line || f.line === line); });
+    lineIds = lineIds || [];
+    var pool = S.flavors.filter(function (f) { return !brand || f.brand === brand; });
     var sizes = [];
     pool.forEach(function (f) { f.sizes.forEach(function (s) { if (grams(s) && sizes.indexOf(s) === -1) sizes.push(s); }); });
     sizes.sort(function (a, b) { return grams(a) - grams(b); });
-    var cur = { size: q.get("size") || "", level: q.get("level") || "", sort: q.get("sort") || "" };
-    function chip(group, value, label) { return '<button class="chip' + (cur[group] === value ? " on" : "") + '" data-g="' + group + '" data-v="' + value + '">' + label + "</button>"; }
+    var noteKeys = [];
+    pool.forEach(function (f) { flavorNotes(f).forEach(function (n) { if (noteKeys.indexOf(n) === -1) noteKeys.push(n); }); });
+    noteKeys.sort(function (a, b) { return noteLabel(a).localeCompare(noteLabel(b), LANG); });
+    var lineChoices = [];
+    S.data.brands.forEach(function (b) {
+      if (brand && b !== brand) return;
+      if (b.lines.length > 1 || !brand) b.lines.forEach(function (l) { lineChoices.push(l); });
+    });
+    var cur = {
+      size: multi(q, "size"), level: multi(q, "level"), note: multi(q, "note"),
+      brands: brand ? [] : multi(q, "brands"), line: lineIds.slice(), sort: q.get("sort") || ""
+    };
+    var MULTI = { size: 1, level: 1, note: 1, brands: 1, line: 1 };
+    function chip(group, value, label) {
+      var on = MULTI[group] ? (value === "" ? !cur[group].length : cur[group].indexOf(value) !== -1) : cur[group] === value;
+      return '<button type="button" class="chip' + (on ? " on" : "") + '" data-g="' + group + '" data-v="' + esc(value) + '">' + label + "</button>";
+    }
     function draw() {
       var html = '<div class="panel"><h3>' + T("Фильтры", "Filters") + '</h3>';
+      if (!brand) {
+        html += '<div class="group"><p>' + T("Бренд", "Brand") + '</p><div class="chips">' + chip("brands", "", T("Все", "All")) +
+          S.data.brands.map(function (b) { return chip("brands", b.id, esc(b.title)); }).join("") + "</div></div>";
+      }
+      if (lineChoices.length > 1) {
+        html += '<div class="group"><p>' + T("Линейка", "Line") + '</p><div class="chips">' + chip("line", "", T("Все", "All")) +
+          lineChoices.map(function (l) { return chip("line", l.id, esc((!brand && l.brand.lines.length > 1 ? l.brand.title + " · " : "") + l.title)); }).join("") + "</div></div>";
+      }
       if (sizes.length) html += '<div class="group"><p>' + T("Граммовка", "Weight") + '</p><div class="chips">' + chip("size", "", T("Любая", "Any")) + sizes.map(function (s) { return chip("size", s, esc(sz(s))); }).join("") + "</div></div>";
       html += '<div class="group"><p>' + T("Крепость", "Strength") + '</p><div class="chips">' + chip("level", "", T("Любая", "Any")) + Object.keys(LEVELS).map(function (k) { return chip("level", k, LEVELS[k][0]); }).join("") + "</div></div>";
+      if (noteKeys.length) {
+        html += '<div class="group"><p>' + T("Вкусовые ноты", "Flavor notes") + '</p><div class="chips notes">' + chip("note", "", T("Любые", "Any")) +
+          noteKeys.map(function (n) { return chip("note", n, esc(noteLabel(n))); }).join("") + "</div>" +
+          '<div class="src">' + T("Ноты указаны производителем не для всех позиций.", "The manufacturer lists notes only for some items.") + "</div></div>";
+      }
       html += '<div class="group"><p>' + T("Сортировка", "Sort") + '</p><div class="chips">' + chip("sort", "", T("Как у производителя", "Manufacturer order")) + chip("sort", "az", T("По алфавиту", "A to Z")) + chip("sort", "photo", T("Сначала с фото", "With photo first")) + "</div></div>";
-      html += '<button class="btn" id="apply" style="width:100%">' + T("Показать", "Apply") + '</button></div>';
+      html += '<button class="btn" id="apply" style="width:100%">' + T("Показать", "Apply") + '</button>' +
+        '<button class="more" id="reset" style="width:100%">' + T("Сбросить фильтры", "Reset filters") + '</button></div>';
       sheet.innerHTML = html;
     }
     draw();
@@ -328,11 +472,24 @@
     sheet.onclick = function (e) {
       if (e.target === sheet) { sheet.hidden = true; return; }
       var c = e.target.closest("[data-g]");
-      if (c) { cur[c.dataset.g] = c.dataset.v; haptic("light"); draw(); return; }
+      if (c) {
+        var g = c.dataset.g, v = c.dataset.v;
+        if (MULTI[g]) {
+          if (v === "") cur[g] = [];
+          else { var i = cur[g].indexOf(v); if (i === -1) cur[g].push(v); else cur[g].splice(i, 1); }
+          if (g === "brands") cur.line = cur.line.filter(function (id) { return !cur.brands.length || cur.brands.indexOf(S.lines[id].brand.id) !== -1; });
+        } else cur[g] = v;
+        haptic("light"); draw(); return;
+      }
+      if (e.target.id === "reset") {
+        cur = { size: [], level: [], note: [], brands: [], line: brand ? [] : [], sort: "" };
+        haptic("light"); draw(); return;
+      }
       if (e.target.id === "apply") {
         var params = new URLSearchParams(q.toString());
-        ["size", "level", "sort"].forEach(function (k) { if (cur[k]) params.set(k, cur[k]); else params.delete(k); });
-        if (line) { params.set("line", line.id); params.delete("brand"); } else if (brand) params.set("brand", brand.id);
+        ["size", "level", "note", "brands", "line"].forEach(function (k) { if (cur[k].length) params.set(k, cur[k].join("|")); else params.delete(k); });
+        if (cur.sort) params.set("sort", cur.sort); else params.delete("sort");
+        if (brand) { params.set("brand", brand.id); params.delete("brands"); }
         S.shown = PAGE;
         sheet.hidden = true;
         go("#/catalog?" + params.toString());
@@ -372,6 +529,9 @@
     html += '<div class="box"><div class="row"><span>' + T("Бренд", "Brand") + '</span><span>' + esc(f.brand.title) + "</span></div>" +
       '<div class="row"><span>' + T("Линейка", "Line") + '</span><span>' + esc(f.line.title) + "</span></div>" +
       (f.str ? '<div class="row"><span>' + T("Крепость", "Strength") + '</span><span>' + esc(f.str) + "</span></div>" : "") +
+      (!f.str && f.line.strengthNote ? '<div class="row"><span>' + T("Крепость линейки", "Line strength") + '</span><span>' + esc(f.line.strengthNote === "около средней" ? T("около средней", "around medium") : f.line.strengthNote) + T(" (производитель)", " (manufacturer)") + "</span></div>" : "") +
+      (f.line.fedotov ? '<div class="row"><span>Fedotov Index</span><span>' + esc(fedotovText(f.line).replace("Fedotov Index: ", "")) + "</span></div>" : "") +
+      (f.notes && f.notes.length ? '<div class="row"><span>' + T("Вкусовые ноты", "Flavor notes") + '</span><span>' + esc((isEn() && f.notesEn ? f.notesEn : f.notes).join(", ")) + "</span></div>" : "") +
       (v.size ? '<div class="row"><span>' + word + "</span><span>" + esc(sz(v.size)) + "</span></div>" : "") + "</div>";
     if (f.dtext) {
       html += '<div class="box"><div class="desc">' + esc(f.dtext) + "</div>" +
